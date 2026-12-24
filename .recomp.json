@@ -1,0 +1,30 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "The Grid",
+  "system": "Arcade",
+  "type": "recomp",
+  "project": "The Grid — Killers' Heaven",
+  "status": "in-progress",
+  "targets": [
+    "Windows",
+    "Linux",
+    "Android"
+  ],
+  "approach": "Static recompilation of TMS320C32 program and native Zeus 2 video/input runtime.",
+  "original": {
+    "revision": "v1.2"
+  },
+  "maintainers": [
+    {
+      "name": "killersheaven",
+      "link": "https://github.com/killersheaven"
+    }
+  ],
+  "links": [
+    {
+      "label": "Project page",
+      "url": "https://killersheaven.com/recompilations/klrs-016"
+    }
+  ],
+  "notes": "Early alpha from v1.2 arcade ROMs; texture/rendering issues and distorted audio on some Android hardware remain. Local source build from 13 ROM files, no separate BIOS needed."
+}
