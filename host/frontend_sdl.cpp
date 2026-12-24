@@ -37,7 +37,14 @@ void frontend::sleep_until(clock::time_point when)
 
 namespace {
 
-struct input_event { enum { KEY, MOUSE, RELEASE } kind; int a, b; };
+struct input_event
+{
+	enum { KEY, MOUSE, RELEASE, POINT, CLICK, WHEEL, FINGER } kind;
+	int a, b;
+	int64_t id = 0;             // FINGER: which one,
+	int phase = 0;              // touch::phase
+	float x = 0, y = 0, wide = 1;   // and where (touch.h)
+};
 
 struct mailbox
 {
@@ -51,9 +58,11 @@ struct mailbox
 	pad_state pad;
 	frontend::aspect aspect = frontend::ASPECT_43;
 	bool fullscreen = false;
-	bool vsync = false;
 	bool overlay = false;       // copied from the controls, for drawing
 	int cursor = 0;
+	bool menu = false;          // a menu is up: the pointer stays free
+	touch::view fingers;         // the on-screen controls to draw
+	bool capture = false;       // the game wants the mouse, as after a click
 } g_box;
 
 controls *g_ctl = nullptr;
@@ -63,8 +72,10 @@ SDL_Window *g_win = nullptr;
 SDL_Renderer *g_ren = nullptr;
 SDL_Texture *g_tex = nullptr;
 int g_tex_w = 0, g_tex_h = 0;
+struct { SDL_Texture *t; int w, h; } g_sprites[touch::PARTS][2] = {};    // the touch controls, and lit
 SDL_GameController *g_pad = nullptr;
 bool g_captured = false;
+SDL_Rect g_place = { 0, 0, 0, 0 };  // the picture in the window, in pixels
 bool g_quiet = false;           // --background: never full screen
 
 void wake()
@@ -218,15 +229,46 @@ void draw_label(char c, const SDL_Rect &cell)
 				}
 }
 
+void draw_touch(const touch::view &v, int w, int h)
+{
+	for (int i = 0; i < touch::PARTS; i++)
+	{
+		touch::place at;
+		if (!touch::where(i, v, float(w) / h, at))
+			continue;
+		bool lit = touch::lit(i, v);
+		auto &[t, tw, th] = g_sprites[i][lit];
+		if (int nw = int(at.w * 2 * h + 0.5f), nh = int(at.h * 2 * h + 0.5f); !t || tw != nw || th != nh)
+		{
+			if (t)
+				SDL_DestroyTexture(t);
+			touch::sprite s = touch::draw(i, lit, at, float(h));
+			tw = nw;
+			th = nh;
+			t = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, s.w, s.h);
+			if (!t)
+				continue;
+			SDL_UpdateTexture(t, nullptr, s.px.data(), s.w * 4);
+			SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+			SDL_SetTextureScaleMode(t, SDL_ScaleModeLinear);
+		}
+		SDL_FRect to = { (at.x - at.w) * h, (at.y - at.h) * h, at.w * 2 * h, at.h * 2 * h };
+		SDL_SetTextureAlphaMod(t, i >= touch::SMALLER ? 255 : Uint8(v.plan.opacity * 255));
+		SDL_RenderCopyF(g_ren, t, nullptr, &to);
+	}
+}
+
 void draw()
 {
 	bool overlay;
+	touch::view fingers;
 	int cursor;
 	frontend::aspect aspect;
 	{
 		std::lock_guard<std::mutex> lock(g_box.mx);
 		overlay = g_box.overlay;
 		cursor = g_box.cursor;
+		fingers = g_box.fingers;
 		aspect = g_box.aspect;
 		const bitmap_rgb32 &p = g_box.pic;
 		if (g_box.fresh && p.w > 0)
@@ -260,12 +302,15 @@ void draw()
 			to.h = int(int64_t(w) * ah / aw);
 		to.x = (w - to.w) / 2;
 		to.y = (h - to.h) / 2;
+		g_place = to;
 		// a whole multiple of the picture: whole pixels, so the 2D layer stays sharp
 		bool whole = to.w % g_tex_w == 0 && to.h % g_tex_h == 0 && to.w / g_tex_w == to.h / g_tex_h;
 		SDL_SetTextureScaleMode(g_tex, whole ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
 		SDL_RenderCopy(g_ren, g_tex, nullptr, &to);
 	}
-	if (overlay)
+	if (fingers.visible && h > 0)
+		draw_touch(fingers, w, h);
+	else if (overlay)
 	{
 		int s = std::max(24, h / 12), x0 = (w - s * 3) / 2, y0 = (h - s * 4) / 2;
 		for (int i = 0; i < 12; i++)
@@ -279,6 +324,44 @@ void draw()
 		}
 	}
 	SDL_RenderPresent(g_ren);
+}
+
+// x, y: 0..1 of the window. Sent on as 1/10000 of the picture.
+void send_point(float x, float y, bool click)
+{
+	int w = 0, h = 0;
+	SDL_GetRendererOutputSize(g_ren, &w, &h);
+	if (g_place.w > 0 && g_place.h > 0)
+		send({ click ? input_event::CLICK : input_event::POINT, int((x * w - g_place.x) * 10000 / g_place.w), int((y * h - g_place.y) * 10000 / g_place.h) });
+}
+
+void send_mouse(int x, int y, bool click)
+{
+	int w = 0, h = 0;
+	SDL_GetWindowSize(g_win, &w, &h);
+	if (w > 0 && h > 0)
+		send_point(float(x) / w, float(y) / h, click);
+}
+
+void send_finger(const SDL_TouchFingerEvent &f, touch::phase p)
+{
+	int w = 0, h = 0;
+	SDL_GetWindowSize(g_win, &w, &h);
+	if (w <= 0 || h <= 0)
+		return;
+	input_event e = { input_event::FINGER, 0, 0 };
+	e.id = f.fingerId;
+	e.phase = p;
+	e.wide = float(w) / h;
+	e.x = f.x * e.wide;
+	e.y = f.y;
+	send(e);
+}
+
+bool on_menu()
+{
+	std::lock_guard<std::mutex> lock(g_box.mx);
+	return g_box.menu;
 }
 
 void handle(const SDL_Event &e)
@@ -310,7 +393,12 @@ void handle(const SDL_Event &e)
 	case SDL_MOUSEBUTTONDOWN:
 	case SDL_MOUSEBUTTONUP:
 	{
-		if (!g_captured)
+		if (!g_captured && on_menu())
+		{
+			if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT)
+				send_mouse(e.button.x, e.button.y, true);
+		}
+		else if (!g_captured)
 		{
 			if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT)
 			{
@@ -325,11 +413,23 @@ void handle(const SDL_Event &e)
 		break;
 	}
 	case SDL_FINGERDOWN:
+		send_point(e.tfinger.x, e.tfinger.y, true);
 		send({ input_event::KEY, controls::TAP, 1 });
+		send_finger(e.tfinger, touch::DOWN);
+		break;
+	case SDL_FINGERMOTION:
+	case SDL_FINGERUP:
+		send_finger(e.tfinger, e.type == SDL_FINGERUP ? touch::UP : touch::MOVE);
+		break;
+	case SDL_MOUSEWHEEL:
+		if (e.wheel.y)
+			send({ input_event::WHEEL, e.wheel.y > 0 ? 1 : -1, 0 });
 		break;
 	case SDL_MOUSEMOTION:
 		if (g_captured)
 			send({ input_event::MOUSE, e.motion.xrel, e.motion.yrel });
+		else if (on_menu())
+			send_mouse(e.motion.x, e.motion.y, false);
 		break;
 	case SDL_WINDOWEVENT:
 		if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
@@ -345,6 +445,13 @@ void handle(const SDL_Event &e)
 			SDL_DestroyTexture(g_tex);
 		g_tex = nullptr;
 		g_tex_w = g_tex_h = 0;
+		for (auto &part : g_sprites)
+			for (auto &t : part)
+			{
+				if (t.t)
+					SDL_DestroyTexture(t.t);
+				t = {};
+			}
 		break;
 	case SDL_CONTROLLERDEVICEADDED:
 	case SDL_CONTROLLERDEVICEREMOVED:
@@ -373,28 +480,31 @@ int app_events(void *, SDL_Event *e)
 	return 1;
 }
 
-// only the main thread may change the window
-void apply_view()
+// only the main thread may take or free the mouse
+void apply_capture()
 {
-#if SDL_VERSION_ATLEAST(2, 0, 18)
-	static bool requested_vsync = false;
-#endif
+	bool menu, want;
+	{
+		std::lock_guard<std::mutex> lock(g_box.mx);
+		menu = g_box.menu;
+		want = g_box.capture;
+		g_box.capture = false;
+	}
+	if (menu)
+		capture(false);
+	else if (want && SDL_GetMouseFocus() == g_win)
+		capture(true);
+}
+
+// only the main thread may change the window
+void apply_fullscreen()
+{
 	static bool now = false;
 	bool want;
-	bool vsync;
 	{
 		std::lock_guard<std::mutex> lock(g_box.mx);
 		want = g_box.fullscreen;
-		vsync = g_box.vsync;
 	}
-#if SDL_VERSION_ATLEAST(2, 0, 18)
-	if (vsync != requested_vsync)
-	{
-		requested_vsync = vsync;
-		if (SDL_RenderSetVSync(g_ren, vsync) != 0)
-			fprintf(stderr, "SDL VSync: %s\n", SDL_GetError());
-	}
-#endif
 	if (want == now || !frontend::has_window)
 		return;
 	now = want;
@@ -407,9 +517,10 @@ bool make_window(bool background)
 	g_quiet = background;
 #ifdef __ANDROID__
 	SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");   // some handhelds send Back for B
-	SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");         // no touch controls yet
 	SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
 #endif
+	SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");         // fingers are fingers (touch.h), the mouse is the mouse
+	SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
 	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0)
 		return false;
 	// the game still runs without sound or a pad
@@ -446,7 +557,7 @@ bool make_window(bool background)
 		SDL_free(base);
 	}
 #endif
-	// Start unsynced until the game's settings have loaded.
+	// no vsync: the presenter keeps the time
 	g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_ACCELERATED);
 	if (!g_ren)
 		g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_SOFTWARE);
@@ -488,19 +599,8 @@ const bool frontend::has_window = false;
 #else
 const bool frontend::has_window = true;
 #endif
+const bool frontend::has_touch = true;
 void frontend::set_video(zeus2_video *video) { g_pres.set_video(video); }
-const bool frontend::can_toggle_vsync = SDL_VERSION_ATLEAST(2, 0, 18);
-
-void frontend::set_vsync(bool enabled)
-{
-	{
-		std::lock_guard<std::mutex> lock(g_box.mx);
-		if (g_box.vsync == enabled)
-			return;
-		g_box.vsync = enabled;
-	}
-	wake();
-}
 
 void frontend::set_view(aspect a, bool fullscreen)
 {
@@ -556,11 +656,22 @@ bool frontend::pump()
 			g_ctl->key(e.a, e.b != 0);
 		else if (e.kind == input_event::MOUSE)
 			g_ctl->mouse(e.a, e.b);
+		else if (e.kind == input_event::POINT || e.kind == input_event::CLICK)
+			g_ctl->point(e.a / 10000.0f, e.b / 10000.0f, e.kind == input_event::CLICK);
+		else if (e.kind == input_event::WHEEL)
+			g_ctl->pointer.wheel += g_ctl->grab ? e.a : 0;
+		else if (e.kind == input_event::FINGER)
+			g_ctl->finger(e.id, touch::phase(e.phase), e.x, e.y, e.wide);
 		else
 			g_ctl->release_all();
 	g_box.input.clear();
+	g_box.menu = g_ctl->grab;
+	g_box.capture |= g_ctl->capture_wanted;
+	g_ctl->capture_wanted = false;
 	g_box.overlay = g_ctl->overlay;
 	g_box.cursor = g_ctl->cursor;
+	g_box.fingers = g_ctl->fingers.look(g_ctl->overlay);
+	g_box.fingers.visible &= !g_ctl->grab || g_ctl->fingers.editing();
 	return !g_box.closed;
 }
 
@@ -703,7 +814,8 @@ int main(int argc, char **argv)
 		poll_pad();
 		if (picture)
 		{
-			apply_view();
+			apply_fullscreen();
+			apply_capture();
 			draw();
 		}
 	}
@@ -721,10 +833,9 @@ int main(int argc, char **argv)
 bool frontend::open(controls &, zeus2_video *, const char *, bool) { return false; }
 void frontend::read_pad(pad_state &) { }
 const bool frontend::has_window = true;
+const bool frontend::has_touch = false;
 void frontend::set_video(zeus2_video *) { }
 void frontend::set_view(aspect, bool) { }
-const bool frontend::can_toggle_vsync = false;
-void frontend::set_vsync(bool) { }
 void frontend::show(const bitmap_rgb32 &) { }
 void frontend::post(bitmap_rgb32 &, zeus2_video::tween_ticket, clock::time_point, clock::duration) { }
 bool frontend::pump() { return false; }

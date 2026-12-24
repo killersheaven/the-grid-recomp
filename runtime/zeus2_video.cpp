@@ -70,6 +70,15 @@ void copy_masked(const uint32_t *from, size_t n, uint32_t *to)
 		to[i] = from[i] & 0xffffff;
 }
 
+// c * s / 256 on each byte, s from 0 and past 256
+uint32_t brighten(uint32_t c, uint32_t s)
+{
+	uint32_t out = 0;
+	for (int sh = 0; sh < 24; sh += 8)
+		out |= std::min<uint32_t>(((c >> sh) & 0xff) * s >> 8, 0xff) << sh;
+	return out;
+}
+
 // bilinear, per byte: ((c00 (256-u) + c01 u) (256-v) + (c10 (256-u) + c11 u) v) >> 16,
 // red and blue side by side in 32-bit lanes of one 64-bit value
 uint32_t mix(uint32_t c00, uint32_t c01, uint32_t c10, uint32_t c11, uint32_t u, uint32_t v)
@@ -84,7 +93,7 @@ uint32_t mix(uint32_t c00, uint32_t c01, uint32_t c10, uint32_t c11, uint32_t u,
 	return uint32_t(r_b & 0xff) | (uint32_t((r_b >> 32) & 0xff) << 16) | (g << 8);
 }
 
-enum texels { SOLID, BPP4, BPP8, BPP8_ALPHA, RGB555, BPP8_TALL };
+enum texels { SOLID, BPP4, BPP8, BPP8_ALPHA, RGB555, BPP8_TALL, ART };
 
 // byte offset of a texel; every format is stored in small blocks
 template <int T> uint32_t texel_at(uint32_t y, uint32_t x, uint32_t w)
@@ -112,8 +121,10 @@ struct zeus2_video::material
 	uint32_t src_alpha, dst_alpha;
 	int32_t depth_floor;
 	bool blend, depth_test, depth_write, depth_far;
+	bool lit;               // multiply by the vertices' brightness
 	bool flat;              // the 2D layer: drawn on the native grid at any scale
 	int32_t half;           // half a texel (128) with the cabinet rules, else 0
+	std::shared_ptr<const grid_art> art;    // ART: the letter drawn again (grid_text.h)
 };
 
 struct zeus2_video::op
@@ -125,7 +136,7 @@ struct zeus2_video::op
 	int32_t depth;
 	int left, right, top, bottom;
 	float x1, y1, x2, y2;
-	float p[4], dx[4], dy[4];
+	float p[5], dx[5], dy[5];
 	float slope13, slope12, slope23;
 };
 
@@ -221,6 +232,8 @@ void zeus2_video::take_over(zeus2_video &from)
 	std::copy(std::begin(from.m_mesh), std::end(from.m_mesh), m_mesh);
 	m_flat_native = from.m_flat_native;
 	m_cabinet = from.m_cabinet;
+	m_lighting = from.m_lighting;
+	m_sharp_text = from.m_sharp_text;
 	m_tween_limit = from.m_tween_limit;
 	unknown = from.unknown;
 	m_pal_new = true;
@@ -363,6 +376,8 @@ void zeus2_video::wave_port(uint32_t offset, uint32_t old)
 			default: s.quad_words = 10; break;
 			}
 		}
+		else
+			memcpy(s.light_table, p, sizeof s.light_table);
 		break;
 	case 9:
 		if (p[0] != s.reg[0x48] || p[1] != s.reg[0x49])
@@ -433,6 +448,8 @@ void zeus2_video::frame_port(uint32_t offset, uint32_t old)
 		o.col = a % FRAME_W;
 		o.color = s.fill_color & 0xffffff;
 		o.depth = s.fill_depth;
+		if (o.col == 0 && o.count == FRAME_W * 400)
+			m_text.next_frame();
 		if (m_recording)
 		{
 			// A clear of a whole 512x400 picture starts the next picture's list; the
@@ -655,6 +672,36 @@ void zeus2_video::transform(vertex &v, float scale) const
 	v.z = x * m[2][0] + y * m[2][1] + z * m[2][2] + s.trans[2];
 }
 
+// Brightness of a quad's corners, already in camera space (ZEUS2-MICROCODE.md 65-69, 75)
+void zeus2_video::light(vertex *v, const uint32_t *d) const
+{
+	if (s.ucode == 0x0b3)           // brightness stored in the quad
+	{
+		const uint32_t l[4] = { d[10] & 0x1ff, (d[10] >> 16) & 0x1ff, d[11] & 0x1ff, (d[11] >> 16) & 0x1ff };
+		// the distance fade of command 1C isn't applied: its formula isn't known (ZEUS2-MICROCODE.md 74)
+		for (int i = 0; i < 4; i++)
+			v[i].l = float(l[i]);
+	}
+	else if (s.ucode == 0x037)      // a normal for each corner, 256 = 1, and the material's light table
+	{
+		auto part = [](uint32_t w, int shift) { return float(int32_t(w << (22 - shift)) >> 22) / 256.0f; };
+		for (int i = 0; i < 4; i++)
+		{
+			const uint32_t *w = d + 10 + (i & 2);
+			float n[3];
+			if (i & 1)
+				n[0] = part(w[0], 10), n[1] = part(w[1], 0), n[2] = part(w[1], 20);
+			else
+				n[0] = part(w[0], 0), n[1] = part(w[0], 20), n[2] = part(w[1], 10);
+			float dot = 0;
+			for (int k = 0; k < 3; k++)
+				dot += (s.matrix[k][0] * n[0] + s.matrix[k][1] * n[1] + s.matrix[k][2] * n[2]) * s.light[k];
+			int at = std::clamp(int(std::floor(dot / 32.0f)), -64, 63);
+			v[i].l = s.light_table[at & 0x7f];
+		}
+	}
+}
+
 void zeus2_video::quad(const uint32_t *d, uint32_t tex)
 {
 	vertex v[4] = {
@@ -671,6 +718,8 @@ void zeus2_video::quad(const uint32_t *d, uint32_t tex)
 		p.u = p.u * uv * 256.0f;
 		p.v = (p.v * uv + float(tex >> 16)) * 256.0f;
 	}
+	if (m_lighting)
+		light(v, d);
 	polygon(v, 4, tex);
 }
 
@@ -712,6 +761,8 @@ zeus2_video::material zeus2_video::make_material(uint32_t tex)
 	m.depth_test = !(depth_mode & 0x20);
 	m.depth_write = !(depth_mode & 0x1000);
 	m.depth_far = depth_mode & 0xc00;
+	// source factor 4 is the light; texture alpha (E) and constant (2) modes take none (ZEUS2-MICROCODE.md 79)
+	m.lit = m_lighting && s.reg[0x6c] != 0 && (s.ucode == 0x037 || s.ucode == 0x0b3) && (blend & 0xf) == 4;
 	// The Grid draws all its 2D (text, HUD, menus) with no perspective (reg 6C = 0)
 	// and its 3D world with 6C = 9 (ZEUS2.md 42)
 	m.flat = m_flat_native && s.reg[0x6c] == 0;
@@ -752,6 +803,25 @@ void zeus2_video::polygon(const vertex *in, int count, uint32_t tex)
 {
 	material m = make_material(tex);
 	proj pj = make_proj();
+	if (m_sharp_text && m_n > 1 && m.flat && count == 4 && !m.lit && (m.texels == BPP8_ALPHA || m.texels == BPP4 || m.texels == BPP8))
+	{
+		// texture coordinates are in 1/256 texel, on the centres of the first and last texels
+		float u0 = in[0].u, u1 = u0, v0 = in[0].v, v1 = v0;
+		for (int i = 1; i < 4; i++)
+		{
+			u0 = std::min(u0, in[i].u); u1 = std::max(u1, in[i].u);
+			v0 = std::min(v0, in[i].v); v1 = std::max(v1, in[i].v);
+		}
+		if (u0 >= 0 && u0 < 256 && v0 >= 0 && v0 < 256)
+			m.art = m_text.find({ reinterpret_cast<const uint8_t *>(m_wave.get()), WAVE_BYTES - 1, m.texbase, m.texwidth,
+				m.texels == BPP4, int(u1) / 256 + 1, int(v1) / 256 + 1, m.transparent, m.texels == BPP8 }, s.palette, m_n);
+		if (m.art)
+		{
+			m.blend = m.blend && m.texels == BPP8;  // pictures with their own alpha don't use it
+			m.texels = ART;
+			m.flat = false;         // drawn at the full scale
+		}
+	}
 	if (m_recording && count <= 4)
 	{
 		record &r = m_rec[m_cur];
@@ -792,7 +862,7 @@ void zeus2_video::emit(const vertex *in, int count, const proj &pj, material m, 
 		{
 			float f = (nearz - a.z) / (b.z - a.z);
 			v[n++] = { a.x + f * (b.x - a.x), a.y + f * (b.y - a.y), a.z + f * (b.z - a.z),
-				a.u + f * (b.u - a.u), a.v + f * (b.v - a.v), 0 };
+				a.u + f * (b.u - a.u), a.v + f * (b.v - a.v), 0, a.l + f * (b.l - a.l) };
 		}
 	}
 	if (n < 3)
@@ -807,6 +877,7 @@ void zeus2_video::emit(const vertex *in, int count, const proj &pj, material m, 
 		p.y = p.y * p.w + pj.oy;
 		p.u *= p.w;
 		p.v *= p.w;
+		p.l *= p.w;
 		if (pj.zoffset)
 			p.z += pj.zoff;
 		p.z *= 4096.0f;     // depth memory holds 12.12
@@ -898,8 +969,8 @@ void zeus2_video::triangle(const vertex *a, const vertex *b, const vertex *c, co
 	o.left = pj.clip[0] * n;
 	o.right = std::min((pj.clip[1] + 1) * n, int(FRAME_W) * n - o.col);
 	o.x1 = x1; o.y1 = y1; o.x2 = x2; o.y2 = y2;
-	const float pa[4] = { a->z, a->u, a->v, a->w }, pb[4] = { b->z, b->u, b->v, b->w }, pc[4] = { c->z, c->u, c->v, c->w };
-	for (int i = 0; i < 4; i++)
+	const float pa[5] = { a->z, a->u, a->v, a->w, a->l }, pb[5] = { b->z, b->u, b->v, b->w, b->l }, pc[5] = { c->z, c->u, c->v, c->w, c->l };
+	for (int i = 0; i < 5; i++)
 	{
 		float d2 = pb[i] - pa[i], d3 = pc[i] - pa[i];
 		o.p[i] = pa[i];
@@ -1087,8 +1158,8 @@ void zeus2_video::draw_triangle(const op &o, int lo, int hi) const
 		if (x0 >= x1)
 			continue;
 		float fx = float(x0) + 0.5f - o.x1, fy = cy - o.y1;
-		float start[4];
-		for (int i = 0; i < 4; i++)
+		float start[5];
+		for (int i = 0; i < 5; i++)
 			start[i] = o.p[i] + o.dx[i] * fx + o.dy[i] * fy;
 		auto go = [&]<int T>() {
 			for (int sub = sub0; sub < sub1; sub++)
@@ -1110,6 +1181,7 @@ void zeus2_video::draw_triangle(const op &o, int lo, int hi) const
 		case BPP4: go.template operator()<BPP4>(); break;
 		case BPP8: go.template operator()<BPP8>(); break;
 		case BPP8_ALPHA: go.template operator()<BPP8_ALPHA>(); break;
+		case ART: go.template operator()<ART>(); break;
 		case RGB555: go.template operator()<RGB555>(); break;
 		default: go.template operator()<BPP8_TALL>(); break;
 		}
@@ -1165,12 +1237,35 @@ void zeus2_video::span(const material &m, uint32_t *color, int32_t *depth, int x
 		d = m.depth_far ? 0xffffff : std::max(std::max(d, m.depth_floor), 0);
 		if (rep == 1 && m.depth_test && d > depth[x])
 			continue;
+		// brightness, divided by depth like the texture coordinates
+		uint32_t bright = m.lit ? uint32_t(std::max((start[4] + float(x - x0) * dx[4]) / cw, 0.0f)) : 256;
+		auto shade = [&](uint32_t c) { return m.lit ? brighten(c, bright) : c; };
 		if constexpr (T == SOLID)
 		{
-			each(x, d, [&](int X) { put(X, m.solid, d); });
+			each(x, d, [&](int X) { put(X, shade(m.solid), d); });
 			continue;
 		}
 		float inv = 1.0f / cw;
+		if constexpr (T == ART)
+		{
+			const grid_art &art = *m.art;
+			int ax = int(cu * inv * float(art.n) / 256), ay = int(cv * inv * float(art.n) / 256);
+			if (ax < 0 || ay < 0 || ax >= art.w * art.n || ay >= art.h * art.n)
+				continue;
+			uint32_t c = art.px[size_t(ay) * art.w * art.n + ax], al = c >> 24;
+			if (!al)
+				continue;
+			if (m.blend)
+			{
+				put(x, c & 0xffffff, d);
+				continue;
+			}
+			al += al >> 7;
+			color[x] = add_sat(scale8(c & 0xffffff, al), scale8(color[x], 0x100 - al));
+			if (m.depth_write)
+				depth[x] = d;
+			continue;
+		}
 		// texel centres sit at .5 (ZEUS2.md 46); MAME samples them half a texel early
 		int32_t tu = int32_t(cu * inv) - m.half, tv = int32_t(cv * inv) - m.half;
 		int xx = std::max(tu >> 8, 0), yy = std::max(tv >> 8, 0);
@@ -1185,7 +1280,7 @@ void zeus2_video::span(const material &m, uint32_t *color, int32_t *depth, int x
 		};
 		if constexpr (T == RGB555)
 		{
-			uint32_t c = rgb555(byte(yy, xx, 0) | byte(yy, xx, 1) << 8);
+			uint32_t c = shade(rgb555(byte(yy, xx, 0) | byte(yy, xx, 1) << 8));
 			each(x, d, [&](int X) { color[X] = c; });
 			continue;
 		}
@@ -1196,7 +1291,7 @@ void zeus2_video::span(const material &m, uint32_t *color, int32_t *depth, int x
 				+ (byte(yy + 1, xx, 1) * (256 - fu) + byte(yy + 1, xx + 1, 1) * fu) * fv) >> 16;
 			if (!a)
 				continue;
-			uint32_t c = scale8(mix(pal[t0], pal[t1], pal[t2], pal[t3], fu, fv), a);
+			uint32_t c = scale8(shade(mix(pal[t0], pal[t1], pal[t2], pal[t3], fu, fv)), a);
 			each(x, d, [&](int X) {
 				color[X] = add_sat(c, scale8(color[X], 0x100 - a));
 				if (m.depth_write)
@@ -1206,13 +1301,14 @@ void zeus2_video::span(const material &m, uint32_t *color, int32_t *depth, int x
 		}
 		if (t0 == m.transparent || t1 == m.transparent || t2 == m.transparent || t3 == m.transparent)
 			continue;
-		uint32_t c = mix(pal[t0], pal[t1], pal[t2], pal[t3], fu, fv);
+		uint32_t c = shade(mix(pal[t0], pal[t1], pal[t2], pal[t3], fu, fv));
 		each(x, d, [&](int X) { put(X, c, d); });
 	}
 }
 
 void zeus2_video::picture(uint32_t *out)
 {
+	m_text.next_frame();
 	m_last_shown_row = (s.reg[0x38] >> 7) / FRAME_W;
 	// The game has just drawn its back buffer; send that off and copy the shown
 	// one meanwhile, unless the two share rows (single-buffered screens).
@@ -1404,6 +1500,7 @@ bool zeus2_video::tween_build(float t, int &row)
 					v[j].z = pa.v[j].z + (pb.v[j].z - pa.v[j].z) * t;
 					v[j].u = pa.v[j].u + (pb.v[j].u - pa.v[j].u) * t;
 					v[j].v = pa.v[j].v + (pb.v[j].v - pa.v[j].v) * t;
+					v[j].l = pa.v[j].l + (pb.v[j].l - pa.v[j].l) * t;
 				}
 			}
 			proj pj = pb.pj;

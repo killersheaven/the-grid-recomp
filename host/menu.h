@@ -1,4 +1,4 @@
-// The Killers' Heaven splash, the options menu and the settings file. Drawn into a picture
+// The Killers' Heaven splash, the front menu, the options menu and the settings file. Drawn into a picture
 // by our own code and shown like the game's, so it's the same on Windows, Linux and Android.
 // The game never sees any of it: it stands still while the menu is open.
 
@@ -17,27 +17,33 @@ struct settings
 	int aspect = 0;             // frontend::aspect
 	bool fullscreen = false;
 	bool smooth = true;         // a picture between each two of the game's (PLAN.md 3b)
-	bool vsync = false;
 	int volume = 100;
+	bool game_text = true;      // the game's letters drawn again, sharp (runtime/grid_text.h)
+	bool lighting = false;      // 3D models lit as the cabinet does, still being checked (zeus2_video.h)
 
 	// reads and writes `ctl` too. A line it can't read is skipped, with a note in the log.
 	bool load(const std::string &path, controls &ctl);
 	bool save(const std::string &path, const controls &ctl) const;
 };
 
+// the menus' letters, for the touch controls too; d: 5, 3 or 2, large to small
+void menu_text(bitmap_rgb32 &p, int x, int y, int d, const std::string &s, uint32_t color);
+int menu_text_width(const std::string &s, int d);
+
 bool draw_splash(bitmap_rgb32 &pic, double seconds);    // 4:3; false when it's over
 
 class menu
 {
 public:
-	menu(settings &s, controls &c, bool has_window, bool can_toggle_vsync);
-	void open();
+	menu(settings &s, controls &c, bool has_window);
+	void open(bool front = false);  // front: the menu before the game, else the options over it
 	bool frame(double now);     // once per picture: takes the input; false when it closes
 	void draw(bitmap_rgb32 &pic, const bitmap_rgb32 &behind);
-	bool quit = false;          // "quit game" was chosen
+	bool quit = false;          // "quit" was chosen
+	bool clicked = false;       // closed with the mouse, so it can go on aiming
 
 private:
-	enum page { MAIN, STICKS, KEYS, PAD };
+	enum page { FRONT, MAIN, STICKS, KEYS, PAD, CARD, CREDITS, PAGES };
 	struct row
 	{
 		std::string label;
@@ -47,18 +53,24 @@ private:
 		const char *hint = "";
 		controls::action act = controls::NONE;
 	};
-	void go(page p);
+	void go(page p, int at = 0);
 	void back();
+	void place(int i, int &y, int &h) const;    // where row i is
+	int shown() const;                          // rows that fit
+	void draw_front(bitmap_rgb32 &pic) const;
+	void draw_card(bitmap_rgb32 &pic) const;
+	void draw_credits(bitmap_rgb32 &pic) const;
 
 	settings &m_set;
 	settings m_standard;
 	controls &m_ctl;
 	bool m_window;
-	bool m_can_toggle_vsync;
-	page m_page = MAIN;
+	page m_page = MAIN, m_up = FRONT;           // m_up: where Back goes
 	std::vector<row> m_rows;
-	int m_at = 0, m_main_at = 0;
-	bool m_open = false, m_waiting = false;     // waiting: for the key or button to bind
+	int m_at = 0, m_first = 0;                  // the chosen row, the first one shown
+	int m_was[PAGES] = {};                      // the row a page was left on
+	bool m_front = false, m_open = false, m_waiting = false;     // waiting: for the key or button to bind
+	bool m_editing = false;                     // the touch layout editor is up (touch.h)
 	uint16_t m_last = 0;
 	uint16_t m_dir = 0;
 	double m_repeat = 0;

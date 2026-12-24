@@ -39,22 +39,6 @@ def main():
 
     repo = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     windows = sys.platform == "win32"
-    chunks = sorted(glob.glob(os.path.join(a.generated_dir, "c3x_chunk_*.c")))
-    dispatch = os.path.join(a.generated_dir, "c3x_dispatch.c")
-    header = os.path.join(a.generated_dir, "c3x_lifted.h")
-    if not chunks or not os.path.isfile(dispatch) or not os.path.isfile(header):
-        ap.error(f"no complete lifted C source set in {a.generated_dir}; run tools/c3x/lift.py first")
-    chunks.append(dispatch)
-    if windows:
-        header_time = os.path.getmtime(header)
-        lifted_objs = [
-            os.path.join(a.generated_dir, "obj", os.path.basename(c)[:-2] + ".o")
-            for c in chunks
-        ]
-        for source, obj in zip(chunks, lifted_objs):
-            if not os.path.isfile(obj) or os.path.getmtime(obj) < max(header_time, os.path.getmtime(source)):
-                ap.error(f"missing or stale lifted object {obj}; rerun tools/c3x/lift.py with --compile")
-
     build = os.path.join(repo, "build" if windows else "build-linux")
     exe = ".exe" if windows else ""
     gen_dir = os.path.join(build, "gen")
@@ -95,10 +79,13 @@ def main():
         (os.path.join(repo, "host", "dcs2.cpp"), os.path.join(obj_dir, "dcs2.o")),
         (os.path.join(repo, "host", "lifted_cpu.cpp"), os.path.join(obj_dir, "lifted_cpu.o")),
         (os.path.join(repo, "runtime", "zeus2_video.cpp"), os.path.join(obj_dir, "zeus2_video.o")),
+        (os.path.join(repo, "runtime", "grid_text.cpp"), os.path.join(obj_dir, "grid_text.o")),
         (os.path.join(repo, "host", "c3x_float.cpp"), os.path.join(obj_dir, "c3x_float.o")),
         (os.path.join(repo, "host", "board.cpp"), os.path.join(obj_dir, "board.o")),
         (os.path.join(repo, "host", "controls.cpp"), os.path.join(obj_dir, "controls.o")),
         (os.path.join(repo, "host", "menu.cpp"), os.path.join(obj_dir, "menu.o")),
+        (os.path.join(repo, "host", "title_text.cpp"), os.path.join(obj_dir, "title_text.o")),
+        (os.path.join(repo, "host", "touch.cpp"), os.path.join(obj_dir, "touch.o")),
         (os.path.join(repo, "host", "audio_out.cpp"), os.path.join(obj_dir, "audio_out.o")),
         (os.path.join(repo, "host", "main.cpp"), os.path.join(obj_dir, "main.o")),
         (os.path.join(repo, "host", front + ".cpp"), os.path.join(obj_dir, front + ".o")),
@@ -109,15 +96,22 @@ def main():
         list(pool.map(lambda so: run(cxx + (["-O3"] if so[0].endswith("zeus2_video.cpp") else [])
                                      + ["-c", so[0], "-o", so[1]]), sources))
 
-    if not windows:
+    if windows:
+        # lift.py --compile has already built these with MinGW
+        lifted_objs = sorted(glob.glob(os.path.join(a.generated_dir, "obj", "*.o")))
+    else:
         # the same flags as lift.py --compile, into this build's own folder
         chunk_dir = os.path.join(obj_dir, "lifted")
         os.makedirs(chunk_dir, exist_ok=True)
+        chunks = sorted(glob.glob(os.path.join(a.generated_dir, "c3x_*.c")))
         lifted_objs = [os.path.join(chunk_dir, os.path.basename(c)[:-2] + ".o") for c in chunks]
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
             list(pool.map(lambda co: run(["gcc", "-O2", "-std=c11", "-Wno-unused-parameter",
                                           "-I" + os.path.join(repo, "runtime"), "-I" + a.generated_dir,
                                           "-c", co[0], "-o", co[1]]), zip(chunks, lifted_objs)))
+    if not lifted_objs:
+        sys.exit("no lifted code found in " + a.generated_dir)
+
     out_exe = os.path.join(build, "zeus2host_lifted" + exe)
     libs = ["-lgdi32", "-luser32", "-lwinmm", "-static"] if windows else sdl_libs + ["-lpthread"]
     icon = []
@@ -131,7 +125,7 @@ def main():
     run(link)
     replay = os.path.join(build, "zeus2_replay" + exe)
     run(cxx + [os.path.join(repo, "host", "zeus2_replay.cpp"), os.path.join(obj_dir, "zeus2.o"),
-               os.path.join(obj_dir, "c3x_float.o"), os.path.join(obj_dir, "zeus2_video.o"), "-o", replay]
+               os.path.join(obj_dir, "c3x_float.o"), os.path.join(obj_dir, "zeus2_video.o"), os.path.join(obj_dir, "grid_text.o"), "-o", replay]
         + (["-static"] if windows else ["-lpthread"]))
     print("built", out_exe, replay)
 

@@ -27,8 +27,7 @@ void set_video(zeus2_video *video);     // the chip was replaced; returns when t
 // square pixels (512:400); bars fill the rest
 enum aspect { ASPECT_43, ASPECT_STRETCH, ASPECT_SQUARE };
 void set_view(aspect a, bool fullscreen);
-extern const bool can_toggle_vsync;
-void set_vsync(bool enabled);
+extern const bool has_touch;            // more than one finger at a time
 extern const bool has_window;           // false: always full screen (Android)
 void read_pad(pad_state &p);
 void show(const bitmap_rgb32 &pic);     // put this picture up now

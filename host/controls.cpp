@@ -78,6 +78,17 @@ std::string trim(const std::string &s)
 	return a == std::string::npos ? "" : s.substr(a, b - a + 1);
 }
 
+// one axis cut into seven equal parts: the middle one is 1/7 either side
+float seventh(float v, int &last)
+{
+	float s = v * 3.5f;
+	if (std::fabs(s - last) > 0.55f)
+		last = std::clamp(int(std::lround(s)), -3, 3);
+	return last / 3.0f;
+}
+
+const char *const TOUCH_MODES[] = { "auto", "on", "off" };
+
 }
 
 controls::controls()
@@ -107,7 +118,8 @@ controls::action controls::find(const std::string &name)
 
 // Settings: "key.<name> = <action>", "pad.<name> = <action>", stick = arcade / custom, or
 // stick_deadzone / stick_curve / stick_sensitivity (custom only) / aim_deadzone / pad_aim /
-// aim_curve / mouse_aim / invert_y = <number>. deadzone sets both sticks'. # starts a comment.
+// aim_curve / mouse_aim / touch_aim / invert_y = <number>, touch = auto / on / off,
+// touch_<menu, coin, keypad, start, fire, jump, supermove, stick> = <x> <y> <size>, touch_opacity = <0.2 to 1>. deadzone sets both sticks'. # starts a comment.
 bool controls::set(const std::string &k, const std::string &v)
 {
 	if (v.empty())
@@ -137,6 +149,23 @@ bool controls::set(const std::string &k, const std::string &v)
 		arcade_stick = v == "arcade";
 		return arcade_stick || v == "custom";
 	}
+	if (k == "touch")
+	{
+		for (int i = 0; i < 3; i++)
+			if (v == TOUCH_MODES[i])
+			{
+				fingers.mode = i;
+				return true;
+			}
+		return false;
+	}
+	for (int i = 0; i < touch::MOVABLE; i++)
+		if (k == std::string("touch_") + touch::NAMES[i])
+		{
+			std::istringstream in(v);
+			touch::spot s;
+			return in >> s.x >> s.y >> s.size && (in >> std::ws).eof() && fingers.plan.set(i, s);
+		}
 	char *end = nullptr;
 	float x = strtof(v.c_str(), &end);
 	if (!end || *end || !std::isfinite(x))
@@ -149,6 +178,8 @@ bool controls::set(const std::string &k, const std::string &v)
 	else if (k == "pad_aim") pad_aim = std::clamp(x, 0.0f, 100.0f);
 	else if (k == "aim_curve") aim_curve = std::clamp(x, 0.5f, 5.0f);
 	else if (k == "mouse_aim") mouse_aim = std::clamp(x, 0.0f, 20.0f);
+	else if (k == "touch_aim") fingers.speed = std::clamp(x, 10.0f, 1000.0f);
+	else if (k == "touch_opacity") fingers.plan.opacity = std::clamp(x, 0.2f, 1.0f);
 	else if (k == "invert_y") invert_y = x != 0;
 	else return false;
 	return true;
@@ -185,8 +216,13 @@ std::string controls::save() const
 	std::ostringstream o;
 	o << "stick = " << (arcade_stick ? "arcade" : "custom") << "\nstick_deadzone = " << stick_deadzone << "\nstick_curve = " << stick_curve
 		<< "\nstick_sensitivity = " << stick_gain << "\naim_deadzone = " << aim_deadzone << "\npad_aim = " << pad_aim
-		<< "\naim_curve = " << aim_curve << "\nmouse_aim = " << mouse_aim << "\ninvert_y = " << int(invert_y) << "\n";
+		<< "\naim_curve = " << aim_curve << "\nmouse_aim = " << mouse_aim << "\ninvert_y = " << int(invert_y)
+		<< "\ntouch = " << TOUCH_MODES[fingers.mode] << "\ntouch_aim = " << fingers.speed << "\ntouch_opacity = " << fingers.plan.opacity << "\n";
 	controls d;
+	// only what the player changed, so better standard places reach everybody else
+	for (int i = 0; i < touch::MOVABLE; i++)
+		if (const touch::spot &s = fingers.plan.at[i], &t = d.fingers.plan.at[i]; s.x != t.x || s.y != t.y || s.size != t.size)
+			o << "touch_" << touch::NAMES[i] << " = " << s.x << " " << s.y << " " << s.size << "\n";
 	auto write = [&](const char *kind, auto now, const auto &standard, auto name) {
 		for (auto &i : standard)
 			now.emplace(i.first, NONE);
@@ -212,6 +248,9 @@ void controls::reset_settings()
 	aim_curve = d.aim_curve;
 	mouse_aim = d.mouse_aim;
 	invert_y = d.invert_y;
+	fingers.mode = d.fingers.mode;
+	fingers.speed = d.fingers.speed;
+	fingers.plan = d.fingers.plan;
 }
 
 const char *controls::name(action a) { return NAMES[a]; }
@@ -265,6 +304,22 @@ void controls::key(int vk, bool down)
 		menu_wanted |= down;
 	else
 		m_keys[vk] = down;
+}
+
+void controls::point(float x, float y, bool click)
+{
+	if (!grab)
+		return;
+	pointer.x = x;
+	pointer.y = y;
+	pointer.moved = true;
+	pointer.click |= click;
+}
+
+void controls::finger(int64_t id, touch::phase p, float x, float y, float wide)
+{
+	if (!grab || fingers.editing())     // a menu gets taps through point()
+		fingers.finger(id, p, x, y, wide, overlay);
 }
 
 uint16_t controls::pad_down() const
@@ -332,14 +387,8 @@ void controls::move(float &x, float &y)
 		return;
 	if (arcade_stick)
 	{
-		auto step = [](float v, int &last) {
-			float s = v * 3.5f;             // seven equal parts: the middle one is 1/7 either side
-			if (std::fabs(s - last) > 0.55f)
-				last = std::clamp(int(std::lround(s)), -3, 3);
-			return last / 3.0f;
-		};
-		x = step(pad.lx, m_step_x);
-		y = step(pad.ly, m_step_y);
+		x = seventh(pad.lx, m_step_x);
+		y = seventh(pad.ly, m_step_y);
 		return;
 	}
 	float m = std::sqrt(pad.lx * pad.lx + pad.ly * pad.ly);
@@ -371,6 +420,7 @@ void controls::frame(inputs &in)
 			on[k.second] = true;
 
 	uint16_t down = pad_down();
+	fingers.pad(pad.connected, down || std::max({ std::fabs(pad.lx), std::fabs(pad.ly), std::fabs(pad.rx), std::fabs(pad.ry) }) > 0.4f);
 	m_swallow &= down;
 	down &= ~m_swallow;
 	if ((down & PAD_BACK) && (down & PAD_START))
@@ -421,6 +471,14 @@ void controls::frame(inputs &in)
 	// stick: keys go to the edge, half with Shift
 	float x, y;
 	move(x, y);
+	float sx, sy;
+	if (fingers.stick(sx, sy))
+	{
+		x = seventh(sx, m_touch_x);
+		y = seventh(-sy, m_touch_y);
+	}
+	else
+		m_touch_x = m_touch_y = 0;
 	float full = on[HALF] ? 0.5f : 1.0f;
 	if (on[LEFT] != on[RIGHT]) x = on[RIGHT] ? full : -full;
 	if (on[UP] != on[DOWN]) y = on[UP] ? full : -full;
@@ -438,6 +496,30 @@ void controls::frame(inputs &in)
 			ty += (invert_y ? pad.ry : -pad.ry) * g;
 		}
 	}
+
+	// touch: a press counts for a few frames, however short the tap was
+	float dx, dy;
+	fingers.take_drag(dx, dy);
+	tx += dx * fingers.speed;
+	ty += dy * fingers.speed * (invert_y ? -1 : 1);
+	uint32_t taps = fingers.take_taps();
+	auto part = [&](int p, action a, int frames) {
+		if (taps >> p & 1)
+			m_pulse[a] = std::max(m_pulse[a], frames);
+		if (fingers.held(p))
+			on[a] = true;
+	};
+	part(touch::FIRE, TRIGGER, 3);
+	part(touch::JUMP, THUMB, 3);
+	part(touch::SUPERMOVE, SUPERMOVE, 3);
+	part(touch::START, START, 6);
+	part(touch::COIN, COIN, 6);
+	for (int i = 0; i < 12; i++)
+		part(touch::KEY + i, OVERLAY[i], 6);
+	if (taps >> touch::KEYS & 1)
+		overlay = !overlay;
+	if (taps >> touch::MENU & 1)
+		menu_wanted = true;
 
 	for (auto &s : m_script)
 		if (m_frame >= s.frame && m_frame < s.frame + s.frames)
@@ -472,9 +554,10 @@ void controls::frame(inputs &in)
 	if (on[SERVICE]) sys |= 0x0040;
 	if (on[VOLDOWN]) sys |= 0x0800;
 	if (on[VOLUP]) sys |= 0x1000;
-	if (on[TRIGGER]) btn |= 0x0010;
-	if (on[THUMB]) btn |= 0x0020;
-	if (on[SUPERMOVE]) btn |= 0x0040;
+	// checked in a match, one button at a time (MAME calls 0x20 "Fire" and 0x40 "Action")
+	if (on[TRIGGER]) btn |= 0x0020;
+	if (on[THUMB]) btn |= 0x0040;
+	if (on[SUPERMOVE]) btn |= 0x0010;
 	in.system = uint16_t(~sys);
 	in.in1 = uint16_t(~btn);
 	in.keypad = 0;

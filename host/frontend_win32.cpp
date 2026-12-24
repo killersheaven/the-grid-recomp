@@ -10,6 +10,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <windowsx.h>
 
 namespace {
 
@@ -84,6 +85,25 @@ void dpi_aware()
 		SetProcessDPIAware();
 }
 
+// where the picture goes in the window
+RECT picture_place(const RECT &all)
+{
+	if (g_aspect == frontend::ASPECT_STRETCH)
+		return all;
+	int aw = g_aspect == frontend::ASPECT_43 ? 4 : 512, ah = g_aspect == frontend::ASPECT_43 ? 3 : 400;
+	int w = std::min<int>(all.right, MulDiv(all.bottom, aw, ah)), hh = std::min<int>(all.bottom, MulDiv(all.right, ah, aw));
+	return { (all.right - w) / 2, (all.bottom - hh) / 2, (all.right - w) / 2 + w, (all.bottom - hh) / 2 + hh };
+}
+
+void point(HWND h, LPARAM l, bool click)
+{
+	RECT all;
+	GetClientRect(h, &all);
+	RECT r = picture_place(all);
+	if (r.right > r.left && r.bottom > r.top)
+		g_ctl->point(float(GET_X_LPARAM(l) - r.left) / float(r.right - r.left), float(GET_Y_LPARAM(l) - r.top) / float(r.bottom - r.top), click);
+}
+
 void paint(HWND h, HDC dc)
 {
 	std::lock_guard<std::mutex> lock(g_view_mx);
@@ -95,14 +115,11 @@ void paint(HWND h, HDC dc)
 	bi.bmiHeader.biHeight = -g_view.h;
 	bi.bmiHeader.biPlanes = 1;
 	bi.bmiHeader.biBitCount = 32;
-	RECT r, all;
+	RECT all;
 	GetClientRect(h, &all);
-	r = all;
+	RECT r = picture_place(all);
 	if (g_aspect != frontend::ASPECT_STRETCH)
 	{
-		int aw = g_aspect == frontend::ASPECT_43 ? 4 : 512, ah = g_aspect == frontend::ASPECT_43 ? 3 : 400;
-		int w = std::min<int>(all.right, MulDiv(all.bottom, aw, ah)), hh = std::min<int>(all.bottom, MulDiv(all.right, ah, aw));
-		r = { (all.right - w) / 2, (all.bottom - hh) / 2, (all.right - w) / 2 + w, (all.bottom - hh) / 2 + hh };
 		HBRUSH black = HBRUSH(GetStockObject(BLACK_BRUSH));
 		for (RECT b : { RECT{ 0, 0, all.right, r.top }, RECT{ 0, r.bottom, all.right, all.bottom },
 				RECT{ 0, r.top, r.left, r.bottom }, RECT{ r.right, r.top, all.right, r.bottom } })
@@ -164,7 +181,21 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
 		if (m == WM_SYSKEYUP)
 			break;
 		return 0;
+	case WM_MOUSEMOVE:
+		if (g_ctl && !g_captured)
+			point(h, l, false);
+		break;
+	case WM_MOUSEWHEEL:
+		if (g_ctl && g_ctl->grab)
+			g_ctl->pointer.wheel += GET_WHEEL_DELTA_WPARAM(w) > 0 ? 1 : -1;
+		return 0;
 	case WM_LBUTTONDOWN:
+		if (g_ctl && g_ctl->grab)       // on a menu the pointer stays free
+		{
+			point(h, l, true);
+			g_ctl->key(1, true);
+			return 0;
+		}
 		if (!g_captured)
 		{
 			capture(h, true);       // this click only captures
@@ -178,7 +209,7 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
 	case WM_LBUTTONUP:
 	case WM_RBUTTONUP:
 	case WM_MBUTTONUP:
-		if (g_ctl && g_captured)
+		if (g_ctl && (g_captured || g_ctl->grab))
 		{
 			int vk = (m == WM_LBUTTONDOWN || m == WM_LBUTTONUP) ? 1 : (m == WM_RBUTTONDOWN || m == WM_RBUTTONUP) ? 2 : 4;
 			g_ctl->key(vk, m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN);
@@ -326,10 +357,8 @@ bool frontend::open(controls &ctl, zeus2_video *video, const char *title, bool b
 }
 
 const bool frontend::has_window = true;
+const bool frontend::has_touch = false;
 void frontend::set_video(zeus2_video *video) { g_pres.set_video(video); }
-
-const bool frontend::can_toggle_vsync = false;
-void frontend::set_vsync(bool) { }
 
 void frontend::set_view(aspect a, bool fullscreen)
 {
@@ -388,6 +417,11 @@ bool frontend::pump()
 		TranslateMessage(&msg);
 		DispatchMessageA(&msg);
 	}
+	if (g_ctl->grab)
+		capture(g_hwnd, false);
+	else if (g_ctl->capture_wanted && GetForegroundWindow() == g_hwnd)
+		capture(g_hwnd, true);
+	g_ctl->capture_wanted = false;
 	return !quit;
 }
 

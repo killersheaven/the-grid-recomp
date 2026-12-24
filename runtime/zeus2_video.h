@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include "grid_text.h"
+
 #include <array>
 #include <climits>
 #include <condition_variable>
@@ -41,6 +43,7 @@ public:
 		uint32_t fifo_words = 0;
 		uint32_t fill_color = 0;
 		int32_t fill_depth = 0xffffff;
+		float light_table[128] = {};        // brightness by angle to the light, 256 = full (ZEUS2-MICROCODE.md 68)
 	};
 
 	explicit zeus2_video(int scale = 1, int threads = 0);
@@ -72,6 +75,11 @@ public:
 	// the cabinet's pixel and texel rules as the game's coordinates show them
 	// (ZEUS2.md 46); off = MAME's rules, for comparing pictures with it
 	void set_cabinet_rules(bool on) { m_cabinet = on; }
+	// light 3D models from their normals, stored brightness and light tables
+	// (ZEUS2-MICROCODE.md 75); off = unlit, as MAME draws them
+	void set_lighting(bool on) { m_lighting = on; }
+	// the game's letters drawn again at the full scale (grid_text.h); no effect at scale 1
+	void set_sharp_text(bool on) { m_sharp_text = on; }
 
 	// In-between pictures (PLAN.md 3b). With recording on, each frame's polygons
 	// are kept in camera space; tween(t) draws the picture between the last two
@@ -98,7 +106,7 @@ public:
 	std::vector<std::array<uint32_t, 2>> unknown;
 
 private:
-	struct vertex { float x, y, z, u, v, w; };
+	struct vertex { float x, y, z, u, v, w, l = 256.0f; };    // l: brightness, 256 = full
 	// what turning a camera-space polygon into pixels depends on
 	struct proj
 	{
@@ -124,6 +132,7 @@ private:
 	void quad(const uint32_t *d, uint32_t tex);
 	void mesh(const uint32_t *d, uint32_t tex);
 	void transform(vertex &v, float scale) const;
+	void light(vertex *v, const uint32_t *d) const;
 	void polygon(const vertex *v, int n, uint32_t tex);
 	void triangle(const vertex *a, const vertex *b, const vertex *c, const proj &pj);
 	material make_material(uint32_t tex);
@@ -171,6 +180,9 @@ private:
 	int m_n;
 	bool m_flat_native = true;
 	bool m_cabinet = true;
+	bool m_lighting = false;
+	bool m_sharp_text = false;
+	grid_text m_text;
 	state s;
 	vertex m_mesh[3] = {};
 	std::unique_ptr<uint32_t[]> m_wave, m_color;

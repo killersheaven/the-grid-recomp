@@ -23,6 +23,8 @@
 //                     (reads and event times; counts on exit). --shadow-reads: reads only
 //   --mame-rules      with our chip: MAME's pixel and texel rules instead of the
 //                     cabinet's (ZEUS2.md 46), for comparing pictures with MAME
+//   --lighting        with our chip: light the 3D models as the cabinet does, which MAME
+//                     leaves out (ZEUS2-MICROCODE.md 75); off by default, still a test
 //   --zcap <path> --zcap-at <n>...  record 30 frames of Zeus 2 writes from frame n on (zeus2_capture.h)
 //   --snap-from <n>   no snapshots before this frame
 //   --window          play in a window: keyboard, mouse and a gamepad (see README.md)
@@ -33,16 +35,17 @@
 //   --default-pacing original|smooth  frame pacing until the player picks one (default smooth)
 //   --no-splash       start without the Killers' Heaven screen
 //   --fast <n>        with --window: run the first n frames at full speed, without sound
-//   --test-60hz       with --window: pace native frames at 60 Hz for comparison
 //   --background      don't take the keyboard focus when the window opens
 //   --script <file>   scripted input for tests (format in controls.cpp)
 //   --watch <a>[,<b>...]  write these words (hex addresses) to <out>/watch.txt after every
 //                     frame; tools/mame/grid_watch.lua logs the same from MAME
+//   --text <sharp|original>  the game's letters in --snap pictures (default original)
 //   --rescale-at <f>,<n>  change to scale n before frame f, as the options menu does
 //   --ram-at <n>      write RAM 0-3FFFF to <out>/ram_<n>.bin after n frames (may be repeated)
 //   --log-io          log I/O ASIC accesses
 //   --poke <frame>,<addr>,<value>  write a word (hex) before that frame, for tests
 //   --sound <dir>     run the sound board with the player's the_grid.u2/.u3/.u4
+//   --no-sound        leave the sound board out again (after --sound; for the app's options.txt)
 //   --wav <file>      with --sound: record the sound to a WAV file (nothing is played)
 //   --log-sound       log the words passed between the game and the sound board
 
@@ -51,6 +54,7 @@
 #include "audio_out.h"
 #include "frontend.h"
 #include "menu.h"
+#include "title_text.h"
 
 #ifdef ZEUS2_LIFTED_CPU
 #include "lifted_cpu.h"
@@ -111,16 +115,15 @@ int host_main(int argc, char **argv)
 	std::string images = argv[1], nvram, out, sound, wav, bindings, script;
 	std::string settings_file;
 	settings set;
-	bool splash = true, scale_given = false, volume_given = false;
+	bool splash = true, front = true, scale_given = false, volume_given = false;
 	bool background = false;
-	bool test_60hz = false;
 	int snap_from = 0, fast = 0;
 	std::string zcap;
 	std::vector<int> zcap_at;
 	controls ctl;
 	audio_out audio;
 	int frames = -1, snap = 60;
-	bool window = false, our_video = true, flat_full = false, mame_rules = false, render_all = false;
+	bool window = false, our_video = true, flat_full = false, mame_rules = false, lighting = false, sharp_text = false, render_all = false;
 	int tween = -1, time_from = -1;
 	std::vector<double> times_game, times_draw;
 	std::vector<std::string> peeks;
@@ -140,7 +143,7 @@ int host_main(int argc, char **argv)
 		else if (a == "--snap") snap = std::stoi(next());
 		else if (a == "--dips") b.in.dips = uint16_t(std::stoul(next(), nullptr, 16));
 		else if (a == "--window") window = true;
-		else if (a == "--test-60hz") test_60hz = true;
+		else if (a == "--no-sound") sound.clear();
 		else if (a == "--log-io") b.log_io = true;
 		else if (a == "--sound") sound = next();
 		else if (a == "--render-threads") render_pool::threads = std::stoi(next());
@@ -181,7 +184,9 @@ int host_main(int argc, char **argv)
 		else if (a == "--video") our_video = next() != "mame";
 		else if (a == "--scale") { set.scale = std::clamp(std::stoi(next()), 1, 8); scale_given = true; }
 		else if (a == "--flat-full") flat_full = true;
+		else if (a == "--text") sharp_text = next() != "original";
 		else if (a == "--mame-rules") mame_rules = true;
+		else if (a == "--lighting") lighting = true;
 		else if (a == "--shadow-reads") b.shadow_reads = true;
 		else if (a == "--zeus-shadow") b.zeus_shadow = b.shadow_reads = true;
 		else if (a == "--render-all") render_all = true;
@@ -189,12 +194,10 @@ int host_main(int argc, char **argv)
 		else if (a == "--settings") settings_file = next();
 		else if (a == "--default-pacing") set.smooth = next() != "original";
 		else if (a == "--no-splash") splash = false;
+		else if (a == "--no-menu") front = false;
 		else if (a == "--tween") tween = 1;
 		else if (a == "--no-tween") tween = 0;
 	}
-	constexpr double native_hz = 57.135;
-	const double playback_hz = test_60hz ? 60.0 : native_hz;
-	const double playback_speed = playback_hz / native_hz;
 	std::string err;
 	if ((!bindings.empty() && !ctl.load(bindings, err)) || (!script.empty() && !ctl.load_script(script, err)))
 	{
@@ -202,7 +205,7 @@ int host_main(int argc, char **argv)
 		return 1;
 	}
 	// headless runs keep the defaults, so tests don't depend on what a player chose
-	menu options(set, ctl, frontend::has_window, frontend::can_toggle_vsync);
+	menu options(set, ctl, frontend::has_window);
 	if (settings_file.empty() && window && !out.empty())
 		settings_file = out + "/settings.ini";
 	if (!settings_file.empty())
@@ -221,6 +224,8 @@ int host_main(int argc, char **argv)
 	{
 		b.use_our_video(set.scale, render_pool::threads, !flat_full);
 		b.our_video()->set_cabinet_rules(!mame_rules);
+		b.our_video()->set_lighting(lighting || (window && set.lighting));
+		b.our_video()->set_sharp_text(sharp_text || (window && set.game_text));
 		if (tween < 0 ? window && set.smooth : tween)
 			b.our_video()->set_auto_tween(true);
 	}
@@ -237,7 +242,7 @@ int host_main(int argc, char **argv)
 	}
 	if (window && !sound.empty())
 	{
-		b.dcs.keep_live = audio.open(int(dcs2_board::OUT_RATE * playback_speed + 0.5), set.volume / 100.0f);
+		b.dcs.keep_live = audio.open(int(dcs2_board::OUT_RATE), set.volume / 100.0f);
 		if (!b.dcs.keep_live)
 			fprintf(stderr, "no sound device; playing without sound\n");
 	}
@@ -258,11 +263,14 @@ int host_main(int argc, char **argv)
 		return 1;
 	}
 	if (window && !out.empty())
-		frontend::set_saver([&] { b.save_nvram(out); });
+		frontend::set_saver([&] {
+			b.save_nvram(out);
+			if (!settings_file.empty())
+				set.save(settings_file, ctl);
+		});
 	bool leaving = false;
 	if (window)
 	{
-		frontend::set_vsync(set.vsync);
 		frontend::set_view(frontend::ASPECT_43, set.fullscreen);    // the splash's own shape
 		if (splash && frames == INT32_MAX)
 		{
@@ -294,13 +302,12 @@ int host_main(int argc, char **argv)
 	// what the menu changed takes effect at once
 	auto apply = [&] {
 		if (window)
-		{
 			frontend::set_view(frontend::aspect(set.aspect), set.fullscreen);
-			frontend::set_vsync(set.vsync);
-		}
 		audio.set_volume(set.volume / 100.0f);
 		if (!b.our_video())
 			return;
+		b.our_video()->set_lighting(lighting || (window && set.lighting));
+		b.our_video()->set_sharp_text(sharp_text || (window && set.game_text));
 		if (set.scale != b.our_video()->scale())
 		{
 			auto old = b.rescale_video(set.scale, render_pool::threads);
@@ -314,9 +321,44 @@ int host_main(int argc, char **argv)
 				b.our_video()->set_recording(false);
 		}
 	};
+	// the options over the game, or the menu before it; false: leave the program
+	auto run_menu = [&](bool before, const bitmap_rgb32 &behind) {
+		auto start = std::chrono::steady_clock::now();
+		bitmap_rgb32 pic;
+		options.open(before);
+		for (;;)
+		{
+			auto now = std::chrono::steady_clock::now();
+			frontend::read_pad(ctl.pad);
+			if (!options.frame(std::chrono::duration<double>(now - start).count()))
+				break;
+			if (ctl.fullscreen_wanted)
+			{
+				ctl.fullscreen_wanted = false;
+				set.fullscreen = !set.fullscreen;
+			}
+			apply();
+			options.draw(pic, behind);
+			frontend::show(pic);
+			if (!frontend::pump())
+			{
+				leaving = true;
+				break;
+			}
+			frontend::sleep_until(now + std::chrono::milliseconds(16));
+		}
+		apply();
+		if (!settings_file.empty())
+			set.save(settings_file, ctl);
+		ctl.capture_wanted = options.clicked && !options.quit;
+		return !options.quit && !leaving;
+	};
+	// before the game, for a player only: a run with --frames starts at once
+	if (window && front && frames == INT32_MAX && !leaving && !run_menu(true, {}))
+		leaving = true;
 	FILE *watched = watch.empty() || out.empty() ? nullptr : fopen((out + "/watch.txt").c_str(), "w");
 	int tween_frames = 0, tween_pause = 0, tween_paused = 0;
-	bitmap_rgb32 half_pic;
+	bitmap_rgb32 half_pic, title_pic;
 
 	auto t0 = std::chrono::steady_clock::now();
 	bitmap_rgb32 bmp;
@@ -339,33 +381,7 @@ int host_main(int argc, char **argv)
 		if (window && ctl.menu_wanted)
 		{
 			auto start = std::chrono::steady_clock::now();
-			bitmap_rgb32 pic, behind = bmp;
-			options.open();
-			for (;;)
-			{
-				auto now = std::chrono::steady_clock::now();
-				frontend::read_pad(ctl.pad);
-				if (!options.frame(std::chrono::duration<double>(now - start).count()))
-					break;
-				if (ctl.fullscreen_wanted)
-				{
-					ctl.fullscreen_wanted = false;
-					set.fullscreen = !set.fullscreen;
-				}
-				apply();
-				options.draw(pic, behind);
-				frontend::show(pic);
-				if (!frontend::pump())
-				{
-					leaving = true;
-					break;
-				}
-				frontend::sleep_until(now + std::chrono::milliseconds(16));
-			}
-			apply();
-			if (!settings_file.empty())
-				set.save(settings_file, ctl);
-			if (options.quit || leaving)
+			if (!run_menu(false, bmp))
 				break;
 			ctl.frame(b.in);                    // nothing held from before the menu
 			tween_pause = 0;
@@ -461,11 +477,14 @@ int host_main(int argc, char **argv)
 		}
 		if (window)
 		{
-		auto shown_at = t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(b.now() / playback_speed));
+			auto shown_at = t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(b.now()));
+			bool title = title_text(bmp, title_pic);
+			if (title)
+				ticket = {};        // the in-between picture would have the old text
 			if (tweening)
-			frontend::post(bmp, ticket, shown_at, std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(0.5 / playback_hz)));
+				frontend::post(title ? title_pic : bmp, ticket, shown_at, std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(0.5 / 57.135)));
 			else
-				frontend::show(bmp);
+				frontend::show(title ? title_pic : bmp);
 			auto t_msgs = std::chrono::steady_clock::now();
 			bool quit = !frontend::pump();
 			ms_msgs = ms_since(t_msgs);
@@ -478,7 +497,7 @@ int host_main(int argc, char **argv)
 			b.dcs.live.clear();
 			// pace to the board's frame rate; after a stall, carry on from here
 			auto now = std::chrono::steady_clock::now();
-		auto want = shown_at;
+			auto want = t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(b.now()));
 			// up to the first real-time frame (which also starts the sound device,
 			// 150 ms or so): may move the clock back as well as forward
 			if (f <= fast)
@@ -555,7 +574,7 @@ int host_main(int argc, char **argv)
 		write_wav(wav, b.dcs.samples, int(dcs2_board::OUT_RATE));
 	if (b.dcs.log_io && !out.empty())
 		b.dcs.dump(out + "/dcs_program.bin");
-	if (!out.empty())
+	if (!out.empty() && f)        // nothing to save if the game never ran
 		b.save_nvram(out);
 	return b.fault.empty() ? 0 : 2;
 }

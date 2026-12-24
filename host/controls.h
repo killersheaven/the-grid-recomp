@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include "touch.h"
+
 #include <array>
 #include <cstdint>
 #include <map>
@@ -42,8 +44,10 @@ public:
 	static constexpr int TAP = 255;         // a tap or first click on the window: skips the splash, nothing else
 	void key(int vk, bool down);
 	void mouse(int dx, int dy) { m_mx += dx; m_my += dy; }
-	void release_all() { m_keys.fill(false); m_mx = m_my = 0; }
+	void release_all() { m_keys.fill(false); m_mx = m_my = 0; fingers.release(); }
 	pad_state pad;
+	touch fingers;                          // the on-screen controls (touch.h)
+	void finger(int64_t id, touch::phase p, float x, float y, float wide);
 
 	void frame(inputs &in);     // once per game frame
 
@@ -51,6 +55,11 @@ public:
 	// While it is open (grab) key presses go to `presses` instead of the game.
 	bool menu_wanted = false, fullscreen_wanted = false, grab = false;
 	std::vector<int> presses;
+	// The mouse or a finger on the menu: 0..1 across and down the picture. Mouse buttons
+	// come as presses too, so they can be bound.
+	struct { float x = -1, y = -1; bool moved = false, click = false; int wheel = 0; } pointer;
+	void point(float x, float y, bool click);
+	bool capture_wanted = false;            // the front end takes the mouse for aiming, as a click does
 	uint16_t pad_down() const;              // buttons and triggers held now
 	void swallow_held() { m_swallow = pad_down(); }     // the game doesn't see these until let go
 	void stick_step(int &x, int &y);        // the 49-way position the left stick gives now, -3..3
@@ -92,6 +101,7 @@ private:
 	uint16_t m_swallow = 0;
 	int m_step_x = 0, m_step_y = 0;
 	int m_band_x = 0, m_band_y = 0;
+	int m_touch_x = 0, m_touch_y = 0;
 	float m_mx = 0, m_my = 0, m_fx = 0, m_fy = 0;
 	int m_frame = 0;
 };

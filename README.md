@@ -7,48 +7,29 @@ Killers' Heaven is not affiliated with Midway, Warner Bros. or any rights holder
 **Bring your own game files.** This repository holds only our code, tools and docs: no ROMs, no ROM-derived output.
 
 - Release notes: `CHANGELOG.md`
-- License for original project code: BSD-3-Clause (`LICENSE`); third-party credits and terms: `THIRD-PARTY-NOTICES.md`.
+- License: BSD-3-Clause (`LICENSE`), with third-party notices in `THIRD-PARTY-NOTICES.md`.
 
 ## Development preview
 
-This repository is being staged from the verified private source baseline e0202c3. Final launcher integration (including fixed earned title attribution), clean-build verification and independent review are pending.
+Port version **v0.1.0-alpha** supports the original **The Grid arcade v1.2 ROM revision**. Some textures and visual effects remain imperfect; this is an early alpha, with broader compatibility and other improvements planned. Current source includes the front menu, touch layout editor and earned Killers' Heaven title credit; original rights-holder credits are preserved.
 
-Port version **v0.1.0-alpha** targets the original **The Grid v1.2 arcade ROM revision**. This is an early alpha: some textures are not rendered correctly and some scenes may have visual issues. Older arcade revisions v1.1 and v1.01 are planned but not supported by this build workflow. Windows is the primary test platform. Linux has SDL2 window, audio and controller support. Android builds a debug-signed APK for sideloading on a device with a controller. Cabinet linking and later arenas still need release verification.
+### Required files
 
-### Required ROMs / security PIC
-
-Use your own legally obtained complete v1.2 set (MAME short name `thegrid`); extract these into one directory. The native host uses the first 13 files and MAME expects the complete set for reference capture.
-
-| Purpose | Files | Size each |
+| Type | Files | Size per file |
 |---|---|---|
 | Main program | `thegrid-12.u10`, `thegrid-12.u11`, `thegrid-12.u12`, `thegrid-12.u13` | 1 MiB |
-| Banked game data | `the_grid.u18`, `the_grid.u19`, `the_grid.u20`, `the_grid.u21`, `the_grid.u22`, `the_grid.u23` | 4 MiB |
-| DCS2 sound | `the_grid.u2`, `the_grid.u3`, `the_grid.u4` | 4 MiB |
-| Security PIC (MAME capture) | `pic16c57.u76` | 8,191 bytes |
+| Banked data | `the_grid.u18`, `the_grid.u19`, `the_grid.u20`, `the_grid.u21`, `the_grid.u22`, `the_grid.u23` | 4 MiB |
+| Sound | `the_grid.u2`, `the_grid.u3`, `the_grid.u4` | 4 MiB |
 
-No separate BIOS archive is listed by the [pinned MAME driver](https://github.com/mamedev/mame/blob/a73f65ad9f576c5cf33709c2ce78edafa25f0491/src/mame/williams/midzeus.cpp). Keep the full set available for MAME. No ROMs, BIOS dumps, lifted game code, generated game assets or prebuilt executables are distributed. The builder checks program and data hashes before compiling.
+The builder validates all 13 files by size and CRC. Supply your own v1.2 folder or ZIP. The native builder does not require a separate system BIOS or PIC dump; `pic16c57.u76` is part of the complete MAME reference set, not a required input to this build script. The build requires the [pinned MAME source](https://github.com/mamedev/mame/tree/a73f65ad9f576c5cf33709c2ce78edafa25f0491) for reference video and sound components, but does not launch the MAME emulator. No original game files or generated code are shipped.
 
-### Desktop build and smoke test
+## Building it from your own ROMs
 
-Use Python 3.12 or newer, GCC with C++20 support (MinGW-w64 on Windows), and a MAME source checkout at `a73f65ad9f576c5cf33709c2ce78edafa25f0491`. For Linux windowed play, install SDL2 development headers and `pkg-config` before building.
+`python -I tools/build_grid.py <your v1.2 ROM folder or .zip>` checks the files, lifts the game's code and builds the program, (build time varies by machine). It ends with the file that starts the game. `--android` builds the app too.
 
-Extract or check out this release source and run the following from its root. Replace the angle-bracketed paths with your own paths. You also need a MAME **0.289 executable** and your complete, unzipped The Grid v1.2 set. Keep that set in a folder named `thegrid` so MAME can find it. If your MAME set lives elsewhere, pass `--mame-rompath "<directory containing thegrid.zip or thegrid/>"`.
+It needs Python 3, g++ (Windows: MinGW-w64; Linux: also `libsdl2-dev` and `pkg-config`) and a few source files from MAME; if those aren't there, it prints the commands to get them. What it makes comes from your ROMs, so keep it to your own devices.
 
-```text
-python -I tools/build_grid_v12.py "<rom_dir>" "<mame_executable>" "<mame_src>" build/grid-v12
-```
-
-The command verifies the program and banked-data images, makes an isolated MAME capture, regenerates the function map and lifted code, and builds the desktop host. Give each run a new work directory. The example puts the images in `build/grid-v12/images` and the lifted C files in `build/grid-v12/generated`. Use the latter for the Android build below.
-
-Run a short headless check against the freshly built host before starting windowed play. The run should exit with status 0 and print a `ran 600 frames` summary.
-
-```text
-build/zeus2host_lifted.exe build/grid-v12/images --sound "<rom_dir>" --frames 600 --snap 0
-```
-
-On Linux use `./build-linux/zeus2host_lifted`. Keep generated source, game images, built programs, APKs and captures local.
-
-### Playing
+## Playing (development build)
 
 The lifted build plays The Grid v1.2 in a window with live sound. Our own Zeus 2 code runs the video chip, drawing and timing both (`--video mame` for MAME's, `--zeus-shadow` to check ours against it); MAME's ADSP-2100 core (BSD-3) runs the sound board's own program. Sound plays about 70 ms behind the game, through Windows' waveOut. On exit the log lists stalls, sound gaps (the queue ran dry) and the least, average and most delay.
 
@@ -56,17 +37,15 @@ The lifted build plays The Grid v1.2 in a window with live sound. Our own Zeus 2
 
 **Linux:** the same build script makes `build-linux/zeus2host_lifted`, with a window, sound and gamepad through SDL2 (needs `libsdl2-dev` and `pkg-config`). Tested with SDL's stand-in video, sound and gamepad; not yet played by hand.
 
-**Android** (phones and handhelds with a gamepad; no touch controls yet): the app is built on a PC from your own lifted code and reads your own ROM files on the device.
+**Android** (phones by touch, handhelds with a gamepad): the app is built on a PC from your own lifted code and reads your own ROM files on the device.
 
-1. Build with `python -I tools/android/build_apk.py "<mame_src>" "<generated_dir>"`. The output is `build-android/thegrid.apk` for arm64. Install CMake, Ninja, JDK 17 or newer, and the Android SDK with an NDK, Build Tools and an Android platform. The repo supplies SDL2. The optional `--roms "<rom_dir>"` uses a completed desktop build to derive the app icon locally. Keep the APK on your own devices.
+1. Build: `python -I tools/build_grid.py <roms> --android`, or only the app: `python -I tools/android/build_apk.py <mame_src> <generated_dir> --roms <rom_dir>` makes `build-android/thegrid.apk`. `--roms` (your unzipped v1.2 files, with the PC build made first) gives the app the game's logo as its icon; the pictures stay in `build-android/`. It needs CMake, Ninja, a JDK 17 and the Android SDK with an NDK; SDL2 is in `third_party/`. The app holds code made from your ROMs: keep it to your own devices.
 2. Install and start it once, so Android makes its folder: `adb install -r build-android/thegrid.apk`. It says which files are missing.
 3. Copy the unzipped v1.2 ROM files (`thegrid-12.u10` to `.u13`, `the_grid.u2` to `.u4`, `the_grid.u18` to `.u23`) straight into `Android/data/com.killersheaven.thegrid/files/`, over USB or with `adb push`. Start it again.
 
 The same folder holds `log.txt`, `save/` (settings, scores, PINs; saved when you leave the app) and, if you want them, `controls.txt` (`--controls` format) and `options.txt` (options from below, for example `--scale 2`). Removing the app deletes the folder. In-between pictures are on only for screens of 90 Hz or more. L2/R2 also work with a handheld's analog triggers turned off.
 
-For a 60 Hz pacing experiment, pass `--test-60hz --no-tween` on desktop or put the two flags in `options.txt` on Android after rebuilding the APK. The host plays the original frames and live audio about 5% faster, so the game runs faster and audio pitch rises. Remove the flags to return to the default pacing.
-
-On Android and Linux with SDL 2.0.18 or later, the **VSync** option syncs frame presentation to the display. **Frame pacing** separately chooses Original (about 57 frames per second) or Smooth (up to about 114 with in-between frames). VSync defaults to off and does not change game speed.
+**Front menu:** after the splash the program opens on Start Game, Options, Controls, Credits and Quit. Keyboard, mouse, gamepad and touch (Android) all work. Esc, F1 or Start + Back opens the options over the game. `--no-menu` goes straight to the game, and so does any run with `--frames`.
 
 Use the same folder for `--nvram` and `--out` to keep settings, scores and PINs. The first start shows the self-test, then a link search that Start skips.
 
@@ -82,6 +61,7 @@ Use the same folder for `--nvram` and `--out` to keep settings, scores and PINs.
 | Keypad | hold Back: d-pad and A, X = `*`, Y = `#`, B closes | number keys, `-` = `*`, `=` = `#` |
 | Test, service, volume | - | F2, F3, F4 / F5 |
 
+- On a touch screen, Options > Touch layout moves and resizes the on-screen buttons (0.6 to 2 times) and sets how clear they are. Drag a button to move it, tap it to resize it. The move stick can go on the right side; the left side aims then.
 - Up and down aim does nothing until free look is on, as on the cabinet: enter `373#` at the character select.
 - `--controls <file>` changes keys, buttons, sensitivity, dead zone and `invert_y`; the format is described in `host/controls.cpp`.
 - `--volume <0-100>`, `--fast <frames>` (skip through the boot), `--script <file>` (scripted input for tests).
@@ -97,11 +77,6 @@ Use the same folder for `--nvram` and `--out` to keep settings, scores and PINs.
 
 ## Credits
 
-- `tools/c3xdasm/tms320c3x_dasm.cpp` and `.h` are from MAME (https://github.com/mamedev/mame), BSD-3-Clause, by Aaron Giles; see `tools/c3xdasm/LICENSE-MAME.txt`. Hardware research builds on MAME's Zeus, Zeus 2 and DCS drivers. See `THIRD-PARTY-NOTICES.md`.
-- Our own code: killersheaven, with AI-assisted development by Claude (credited in the original private development history).
-
-## Alpha 0.2 roadmap (planned, not included)
-
-- Verified multi-ROM support for the known v1.2, v1.1 and v1.01 arcade revisions.
-- Investigate localization or multilingual presentation without changing original game behavior or distributing original assets.
-- Wireless/LAN multiplayer and real-device link testing; investigate the rumored eight-player mode and distinguish eight linked instances from eight simultaneous arena participants. No eight-player gameplay claim until tested.
+- `tools/c3xdasm/tms320c3x_dasm.cpp` and `.h` are from MAME (https://github.com/mamedev/mame), BSD-3-Clause, by Aaron Giles; see `tools/c3xdasm/LICENSE-MAME.txt`. Hardware research builds on MAME's Zeus, Zeus 2 and DCS drivers.
+- The menu's letters are DejaVu Sans; see `tools/menu/LICENSE-DejaVu.txt`.
+- Original project code: Killers' Heaven and contributors.

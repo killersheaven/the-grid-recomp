@@ -2,6 +2,7 @@
 #include "frontend.h"
 #include "splash_kit.h"
 #include "splash_png.h"
+#include "menu_font.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,27 +11,8 @@
 
 namespace {
 
-constexpr int W = 1024, H = 800;
+constexpr int W = 1280, H = 960;      // the splash's size
 constexpr uint32_t GOLD = 0xe6be1e, WHITE = 0xe8e8e8, GREY = 0x9a9a9a, RED = 0xc4141c;
-
-// 5x7 letters, one byte per column, lowest bit at the top; space to underscore
-const uint8_t FONT[64][5] = {
-	{ 0, 0, 0, 0, 0 }, { 0, 0, 0x5f, 0, 0 }, { 0, 7, 0, 7, 0 }, { 0x14, 0x7f, 0x14, 0x7f, 0x14 },
-	{ 0x24, 0x2a, 0x7f, 0x2a, 0x12 }, { 0x23, 0x13, 0x08, 0x64, 0x62 }, { 0x36, 0x49, 0x55, 0x22, 0x50 }, { 0, 5, 3, 0, 0 },
-	{ 0, 0x1c, 0x22, 0x41, 0 }, { 0, 0x41, 0x22, 0x1c, 0 }, { 0x14, 0x08, 0x3e, 0x08, 0x14 }, { 8, 8, 0x3e, 8, 8 },
-	{ 0, 0x50, 0x30, 0, 0 }, { 8, 8, 8, 8, 8 }, { 0, 0x60, 0x60, 0, 0 }, { 0x20, 0x10, 8, 4, 2 },
-	{ 0x3e, 0x51, 0x49, 0x45, 0x3e }, { 0, 0x42, 0x7f, 0x40, 0 }, { 0x42, 0x61, 0x51, 0x49, 0x46 }, { 0x21, 0x41, 0x45, 0x4b, 0x31 },
-	{ 0x18, 0x14, 0x12, 0x7f, 0x10 }, { 0x27, 0x45, 0x45, 0x45, 0x39 }, { 0x3c, 0x4a, 0x49, 0x49, 0x30 }, { 1, 0x71, 9, 5, 3 },
-	{ 0x36, 0x49, 0x49, 0x49, 0x36 }, { 6, 0x49, 0x49, 0x29, 0x1e }, { 0, 0x36, 0x36, 0, 0 }, { 0, 0x56, 0x36, 0, 0 },
-	{ 8, 0x14, 0x22, 0x41, 0 }, { 0x14, 0x14, 0x14, 0x14, 0x14 }, { 0, 0x41, 0x22, 0x14, 8 }, { 2, 1, 0x51, 9, 6 },
-	{ 0x32, 0x49, 0x79, 0x41, 0x3e }, { 0x7e, 0x11, 0x11, 0x11, 0x7e }, { 0x7f, 0x49, 0x49, 0x49, 0x36 }, { 0x3e, 0x41, 0x41, 0x41, 0x22 },
-	{ 0x7f, 0x41, 0x41, 0x22, 0x1c }, { 0x7f, 0x49, 0x49, 0x49, 0x41 }, { 0x7f, 9, 9, 9, 1 }, { 0x3e, 0x41, 0x49, 0x49, 0x7a },
-	{ 0x7f, 8, 8, 8, 0x7f }, { 0, 0x41, 0x7f, 0x41, 0 }, { 0x20, 0x40, 0x41, 0x3f, 1 }, { 0x7f, 8, 0x14, 0x22, 0x41 },
-	{ 0x7f, 0x40, 0x40, 0x40, 0x40 }, { 0x7f, 2, 0x0c, 2, 0x7f }, { 0x7f, 4, 8, 0x10, 0x7f }, { 0x3e, 0x41, 0x41, 0x41, 0x3e },
-	{ 0x7f, 9, 9, 9, 6 }, { 0x3e, 0x41, 0x51, 0x21, 0x5e }, { 0x7f, 9, 0x19, 0x29, 0x46 }, { 0x46, 0x49, 0x49, 0x49, 0x31 },
-	{ 1, 1, 0x7f, 1, 1 }, { 0x3f, 0x40, 0x40, 0x40, 0x3f }, { 0x1f, 0x20, 0x40, 0x20, 0x1f }, { 0x3f, 0x40, 0x38, 0x40, 0x3f },
-	{ 0x63, 0x14, 8, 0x14, 0x63 }, { 7, 8, 0x70, 8, 7 }, { 0x61, 0x51, 0x49, 0x45, 0x43 }, { 0, 0x7f, 0x41, 0x41, 0 },
-	{ 2, 4, 8, 0x10, 0x20 }, { 0, 0x41, 0x41, 0x7f, 0 }, { 4, 2, 1, 2, 4 }, { 0x40, 0x40, 0x40, 0x40, 0x40 } };
 
 void box(bitmap_rgb32 &p, int x, int y, int w, int h, uint32_t c)
 {
@@ -39,20 +21,79 @@ void box(bitmap_rgb32 &p, int x, int y, int w, int h, uint32_t c)
 			p.pix(j, i) = c;
 }
 
-int width(const std::string &s, int d) { return s.empty() ? 0 : int(s.size()) * 6 * d - d; }
+// sizes d: 5 titles, 3 rows, 2 small print. The letters are in menu_font.h; \xa9 is the (c) sign.
+int letter(char ch)
+{
+	int c = uint8_t(ch);
+	return c == 0xa9 ? 95 : c >= 32 && c < 127 ? c - 32 : 0;
+}
 
+int size_row(int d) { return d >= 5 ? 0 : d == 3 ? 1 : 2; }
+
+int width(const std::string &s, int d)
+{
+	int w = 0;
+	for (char ch : s)
+		w += FONT_WIDE[size_row(d)][letter(ch)];
+	return w;
+}
+
+uint32_t mix(uint32_t under, uint32_t over, uint32_t a)     // a: 0..255
+{
+	a += a >> 7;
+	return (((under & 0xff00ff) * (256 - a) + (over & 0xff00ff) * a) >> 8 & 0xff00ff)
+		| (((under & 0x00ff00) * (256 - a) + (over & 0x00ff00) * a) >> 8 & 0x00ff00);
+}
+
+std::vector<uint32_t> read_png(const uint8_t *png, size_t n, int &w, int &h)
+{
+	std::vector<uint32_t> v;
+	if (uint32_t *p = kh_png_read(png, n, &w, &h))
+	{
+		v.assign(p, p + size_t(w) * h);
+		free(p);
+	}
+	return v;
+}
+
+// (x, y): the left end of the line and the top of its capitals, near enough
 void text(bitmap_rgb32 &p, int x, int y, int d, const std::string &s, uint32_t color)
 {
+	static int fw = 0, fh = 0;
+	static const std::vector<uint32_t> font = read_png(font_png, sizeof font_png, fw, fh);
+	if (font.empty())
+		return;
+	int k = size_row(d), top = 0;
+	for (int i = 0; i < k; i++)
+		top += FONT_HIGH[i];
+	y -= FONT_HIGH[k] / 5;
 	for (char ch : s)
 	{
-		int c = toupper(uint8_t(ch)) - ' ';
-		if (c >= 0 && c < 64)
-			for (int i = 0; i < 5; i++)
-				for (int j = 0; j < 7; j++)
-					if (FONT[c][i] >> j & 1)
-						box(p, x + i * d, y + j * d, d, d, color);
-		x += 6 * d;
+		int c = letter(ch), from = FONT_AT[k][c] - 2, wide = FONT_WIDE[k][c] + 4;
+		for (int j = std::max(0, -y); j < FONT_HIGH[k] && y + j < p.h; j++)
+			for (int i = 0; i < wide; i++)
+				if (uint32_t a = font[size_t(top + j) * fw + from + i] & 255; a && x + i - 2 >= 0 && x + i - 2 < p.w)
+					p.pix(y + j, x + i - 2) = mix(p.pix(y + j, x + i - 2), color, a);
+		x += FONT_WIDE[k][c];
 	}
+}
+
+void middle(bitmap_rgb32 &p, int y, int d, const std::string &s, uint32_t color) { text(p, (W - width(s, d)) / 2, y, d, s, color); }
+
+const std::vector<uint32_t> &splash_picture(int &w, int &h)
+{
+	static int sw = 0, sh = 0;
+	static const std::vector<uint32_t> px = read_png(splash_png, sizeof splash_png, sw, sh);
+	w = sw;
+	h = sh;
+	return px;
+}
+
+// the splash's grey, lighter in the middle (make_splash.py has the same sum)
+float grey(int x, int y)
+{
+	float dx = (x - W / 2.0f) / (W / 2.0f), dy = (y - H / 2.4f) / (H / 1.6f);
+	return 150 - 62 * std::min(std::sqrt(dx * dx + dy * dy), 1.0f);
 }
 
 std::string number(const char *f, double v)
@@ -68,13 +109,16 @@ void nudge(float &v, int dir, float step, float lo, float hi)
 	v = std::clamp(std::round((v + dir * step) / step) * step, lo, hi);
 }
 
-const char *const TITLES[] = { "OPTIONS", "STICKS AND MOUSE", "KEYBOARD AND MOUSE BUTTONS", "GAMEPAD BUTTONS" };
+const char *const TITLES[] = { "", "OPTIONS", "STICKS AND MOUSE", "KEYBOARD AND MOUSE BUTTONS", "GAMEPAD BUTTONS", "CONTROLS", "CREDITS" };
 const char *const ACTIONS[controls::COUNT] = { "", "MOVE FORWARD", "MOVE BACK", "MOVE LEFT", "MOVE RIGHT", "HALF STICK",
 	"FIRE (TRIGGER)", "JUMP (THUMB)", "SUPERMOVE", "START", "COIN", "KEYPAD 0", "KEYPAD 1", "KEYPAD 2", "KEYPAD 3", "KEYPAD 4",
 	"KEYPAD 5", "KEYPAD 6", "KEYPAD 7", "KEYPAD 8", "KEYPAD 9", "KEYPAD *", "KEYPAD #", "TEST SWITCH", "SERVICE", "CABINET VOLUME UP",
 	"CABINET VOLUME DOWN" };
 
 }
+
+void menu_text(bitmap_rgb32 &p, int x, int y, int d, const std::string &s, uint32_t color) { text(p, x, y, d, s, color); }
+int menu_text_width(const std::string &s, int d) { return width(s, d); }
 
 // ---------------------------------------------------------------- settings file
 
@@ -100,8 +144,10 @@ bool settings::load(const std::string &path, controls &ctl)
 		bool num = !v.empty() && !*end, ok = true;
 		if (k == "scale" && num) scale = int(std::clamp(i, 1L, 4L));
 		else if (k == "volume" && num) volume = int(std::clamp(i, 0L, 100L));
+		else if (k == "game_text" && (v == "sharp" || v == "original")) game_text = v == "sharp";
+		else if (k == "lighting" && num) lighting = i != 0;
+		else if (k == "title_text") { /* Legacy setting is obsolete; the earned credit stays enabled. */ }
 		else if (k == "fullscreen" && num) fullscreen = i != 0;
-		else if (k == "vsync" && num) vsync = i != 0;
 		else if (k == "aspect" && (v == "4:3" || v == "stretch" || v == "square"))
 			aspect = v == "4:3" ? frontend::ASPECT_43 : v == "stretch" ? frontend::ASPECT_STRETCH : frontend::ASPECT_SQUARE;
 		else if (k == "pacing" && (v == "original" || v == "smooth")) smooth = v == "smooth";
@@ -120,8 +166,10 @@ bool settings::save(const std::string &path, const controls &ctl) const
 		f << "# The Grid: settings from the options menu, which writes this file again.\n"
 			"# aspect: 4:3, stretch or square; pacing: original or smooth; key and pad names as in host/controls.cpp\n"
 			"scale = " << scale << "\naspect = " << (aspect == frontend::ASPECT_43 ? "4:3" : aspect == frontend::ASPECT_STRETCH ? "stretch" : "square")
-			<< "\nfullscreen = " << int(fullscreen) << "\npacing = " << (smooth ? "smooth" : "original")
-			<< "\nvsync = " << int(vsync) << "\nvolume = " << volume << "\n"
+			<< "\nfullscreen = " << int(fullscreen) << "\npacing = " << (smooth ? "smooth" : "original") << "\nvolume = " << volume
+			<< "\nlighting = " << int(lighting)
+			<< "\ngame_text = " << (game_text ? "sharp" : "original")
+			<< "\n"
 			<< ctl.save();
 		f.close();
 		if (!f)
@@ -143,16 +191,8 @@ bool settings::save(const std::string &path, const controls &ctl) const
 // is its 4:3 picture for this game, splash_kit.h its timing and PNG reader.
 bool draw_splash(bitmap_rgb32 &pic, double seconds)
 {
-	static int w = 0, h = 0;
-	static std::vector<uint32_t> px = [] {
-		std::vector<uint32_t> v;
-		if (uint32_t *p = kh_png_read(splash_png, sizeof splash_png, &w, &h))
-		{
-			v.assign(p, p + size_t(w) * h);
-			free(p);
-		}
-		return v;
-	}();
+	int w, h;
+	const std::vector<uint32_t> &px = splash_picture(w, h);
 	int level = kh_splash_level(int(seconds * 1000));
 	if (level < 0 || px.empty())
 		return false;
@@ -165,70 +205,110 @@ bool draw_splash(bitmap_rgb32 &pic, double seconds)
 
 // ---------------------------------------------------------------- menu
 
-menu::menu(settings &s, controls &c, bool has_window, bool can_toggle_vsync)
-	: m_set(s), m_standard(s), m_ctl(c), m_window(has_window), m_can_toggle_vsync(can_toggle_vsync)
+menu::menu(settings &s, controls &c, bool has_window) : m_set(s), m_standard(s), m_ctl(c), m_window(has_window)
 {
 	settings d;
 	d.smooth = s.smooth;        // the default depends on the screen
 	m_standard = d;
 }
 
-void menu::open()
+void menu::open(bool front)
 {
 	m_open = true;
-	quit = false;
+	m_front = front;
+	quit = clicked = false;
 	m_ctl.menu_wanted = false;
 	m_ctl.overlay = false;
 	m_ctl.release_all();
 	m_ctl.presses.clear();
+	m_ctl.pointer = {};
 	m_ctl.grab = true;
 	m_last = m_ctl.pad_down();
 	m_dir = 0;
-	m_main_at = 0;
-	go(MAIN);
+	std::fill(std::begin(m_was), std::end(m_was), 0);
+	go(front ? FRONT : MAIN);
 }
 
 void menu::back()
 {
-	if (m_page == MAIN)
+	if (m_page == FRONT)
+		m_at = int(m_rows.size()) - 1;      // to Quit: it takes one more press to leave
+	else if (m_page == MAIN && !m_front)
 		m_open = false;
 	else
-		go(MAIN);
+		go(m_up, m_was[m_up]);
 }
 
-void menu::go(page p)
+int menu::shown() const { return m_page == CARD || m_page == CREDITS ? 3 : m_page == FRONT ? 6 : 13; }
+
+void menu::place(int i, int &y, int &h) const
 {
-	if (m_page == MAIN && p != MAIN)
-		m_main_at = m_at;
+	int n = int(m_rows.size());
+	h = m_page == FRONT ? 60 : 50;
+	y = m_page == FRONT ? 500 + i * 64 : m_page == CARD || m_page == CREDITS ? H - 84 - (n - i) * 50 : 136 + (i - m_first) * 52;
+}
+
+void menu::go(page p, int at)
+{
+	if (!m_rows.empty())
+		m_was[m_page] = m_at;
+	if (p == MAIN || p == CARD || p == CREDITS)
+		m_up = FRONT;
+	else if (m_page == MAIN || m_page == CARD)
+		m_up = m_page;
 	m_page = p;
+	m_first = 0;
 	m_waiting = false;
 	m_rows.clear();
-	m_at = p == MAIN ? m_main_at : 0;
+	m_at = at;
 	auto add = [&](row r) { m_rows.push_back(std::move(r)); };
 	auto on_off = [](bool b) { return std::string(b ? "ON" : "OFF"); };
 	settings &s = m_set;
 	controls &c = m_ctl;
 	auto page_row = [&](const char *label, page to, const char *hint) { add({ label, nullptr, nullptr, [this, to] { go(to); }, hint }); };
-	if (p == MAIN)
+	if (p == FRONT)
 	{
-		add({ "BACK TO THE GAME", nullptr, nullptr, [this] { m_open = false; } });
+		add({ "START GAME", nullptr, nullptr, [this] { m_open = false; } });
+		page_row("OPTIONS", MAIN, "");
+		page_row("CONTROLS", CARD, "");
+		page_row("CREDITS", CREDITS, "");
+		add({ "QUIT", nullptr, nullptr, [this] { quit = true; m_open = false; } });
+	}
+	else if (p == CARD)
+	{
+		page_row("CHANGE KEYBOARD AND MOUSE BUTTONS", KEYS, "");
+		page_row("CHANGE GAMEPAD BUTTONS", PAD, "");
+		add({ "BACK", nullptr, nullptr, [this] { back(); } });
+	}
+	else if (p == CREDITS)
+		add({ "BACK", nullptr, nullptr, [this] { back(); } });
+	else if (p == MAIN)
+	{
+		add({ m_front ? "BACK" : "BACK TO THE GAME", nullptr, nullptr, [this] { back(); } });
 		add({ "INTERNAL RESOLUTION", [&s] { return number("%.0fX  (", s.scale) + number("%.0f", 512 * s.scale) + number("X%.0f)", 400 * s.scale); },
 			[&s](int d) { s.scale = std::clamp(s.scale + d, 1, 4); }, nullptr, "FINER 3D. GO LOWER IF THE GAME SLOWS DOWN." });
+		add({ "LIGHTING (TEST)", [&s, on_off] { return on_off(s.lighting); }, [&s](int) { s.lighting = !s.lighting; }, nullptr,
+			"LIGHT AND SHADE ON THE 3D MODELS. NOT YET CHECKED AGAINST A REAL CABINET." });
 		add({ "ASPECT", [&s] { return std::string(s.aspect == frontend::ASPECT_43 ? "4:3 WITH BARS" : s.aspect == frontend::ASPECT_STRETCH ? "STRETCH" : "SQUARE PIXELS"); },
 			[&s](int d) { s.aspect = (s.aspect + d + 3) % 3; }, nullptr, "4:3 IS THE CABINET'S MONITOR. SQUARE PIXELS: 512X400 AS DRAWN." });
 		if (m_window)
 			add({ "FULL SCREEN", [&s, on_off] { return on_off(s.fullscreen); }, [&s](int) { s.fullscreen = !s.fullscreen; }, nullptr, "F11 OR ALT + ENTER AT ANY TIME." });
 		add({ "FRAME PACING", [&s] { return std::string(s.smooth ? "SMOOTH (114 A SECOND)" : "ORIGINAL (57 A SECOND)"); },
 			[&s](int) { s.smooth = !s.smooth; }, nullptr, "THE GAME'S SPEED IS THE SAME. SMOOTH WANTS A 120 HZ SCREEN." });
-		if (m_can_toggle_vsync)
-			add({ "VSYNC", [&s, on_off] { return on_off(s.vsync); },
-				[&s](int) { s.vsync = !s.vsync; }, nullptr, "SYNC PRESENTATION TO YOUR DISPLAY. GAME SPEED STAYS THE SAME." });
 		add({ "VOLUME", [&s] { return number("%.0f", s.volume); }, [&s](int d) { s.volume = std::clamp((s.volume + d * 5) / 5 * 5, 0, 100); }, nullptr });
+		if (frontend::has_touch)
+			add({ "TOUCH CONTROLS", [&c] { return std::string(c.fingers.mode == touch::AUTO ? "AUTO" : c.fingers.mode == touch::ON ? "ALWAYS" : "OFF"); },
+				[&c](int d) { c.fingers.mode = (c.fingers.mode + d + 3) % 3; }, nullptr, "AUTO: HIDDEN WHILE A GAMEPAD IS USED. TOUCH THE SCREEN TO BRING THEM BACK." });
+		if (frontend::has_touch)
+			add({ "TOUCH LAYOUT", nullptr, nullptr, [this] { m_ctl.fingers.edit(true); m_editing = true; }, "MOVE AND RESIZE THE ON-SCREEN BUTTONS, AND SET HOW CLEAR THEY ARE." });
 		page_row("STICKS AND MOUSE", STICKS, "DEAD ZONE, CURVE, SPEED AND THE 49-WAY STICK.");
 		page_row("GAMEPAD BUTTONS", PAD, "");
 		page_row("KEYBOARD AND MOUSE BUTTONS", KEYS, "");
+		add({ "GAME LETTERS", [&s] { return std::string(s.game_text ? "REDRAWN, SHARP" : "ORIGINAL"); },
+			[&s](int) { s.game_text = !s.game_text; }, nullptr, "ORIGINAL: THE GAME'S OWN LETTERS, UNCHANGED." });
 		add({ "RESET EVERYTHING", nullptr, nullptr, [this] { m_set = m_standard; m_ctl.reset_settings(); }, "ALL OPTIONS, STICKS AND BUTTONS BACK TO THE DEFAULTS." });
-		add({ "QUIT", nullptr, nullptr, [this] { quit = true; m_open = false; } });
+		if (!m_front)
+			add({ "QUIT", nullptr, nullptr, [this] { quit = true; m_open = false; } });
 	}
 	else if (p == STICKS)
 	{
@@ -246,7 +326,9 @@ void menu::go(page p)
 		add({ "AIM CURVE", [&c] { return number("%.1f", c.aim_curve); }, [&c](int d) { nudge(c.aim_curve, d, 0.1f, 0.5f, 4); }, nullptr, "1 IS STRAIGHT. HIGHER IS FINER NEAR THE MIDDLE." });
 		add({ "INVERT UP AND DOWN", [&c, on_off] { return on_off(c.invert_y); }, [&c](int) { c.invert_y = !c.invert_y; }, nullptr, "ONLY WITH FREE LOOK (CODE 373# AT THE FIGHTER SELECT)." });
 		add({ "MOUSE SPEED", [&c] { return number("%.2f", c.mouse_aim); }, [&c](int d) { nudge(c.mouse_aim, d, 0.05f, 0.05f, 3); }, nullptr });
-		page_row("BACK", MAIN, "");
+		if (frontend::has_touch)
+			add({ "TOUCH AIM SPEED", [&c] { return number("%.0f", c.fingers.speed); }, [&c](int d) { nudge(c.fingers.speed, d, 10, 20, 500); }, nullptr, "HOW FAR A DRAG ON THE SCREEN TURNS." });
+		add({ "BACK", nullptr, nullptr, [this] { back(); } });
 	}
 	else
 	{
@@ -263,7 +345,7 @@ void menu::go(page p)
 				return v.empty() ? std::string("-") : v;
 			}, nullptr, [this] { m_waiting = true; }, "PRESS TO CHANGE. X OR DELETE CLEARS IT.", a });
 		}
-		page_row("BACK", MAIN, "");
+		add({ "BACK", nullptr, nullptr, [this] { back(); } });
 	}
 	m_at = std::min(m_at, int(m_rows.size()) - 1);
 }
@@ -274,8 +356,18 @@ bool menu::frame(double now)
 	m_last = down;
 	std::vector<int> keys;
 	std::swap(keys, m_ctl.presses);
+	auto mouse = m_ctl.pointer;
+	m_ctl.pointer.moved = m_ctl.pointer.click = false;
+	m_ctl.pointer.wheel = 0;
 	m_ctl.menu_wanted = false;
 
+	if (m_editing)      // the fingers do the work, and their taps aren't for the rows below
+	{
+		if (hit & (PAD_B | PAD_BACK | PAD_START) || std::any_of(keys.begin(), keys.end(), [](int k) { return k == 27 || k == 0x70; }))
+			m_ctl.fingers.edit(false);
+		m_editing = m_ctl.fingers.editing();
+		return true;
+	}
 	if (m_waiting)
 	{
 		auto a = m_rows[m_at].act;
@@ -330,11 +422,46 @@ bool menu::frame(double now)
 		case 37: dx--; break;
 		case 39: dx++; break;
 		case 13: case 32: ok = true; break;
-		case 27: case 0x70: leave = true; break;
+		case 27: case 0x70: case 2: leave = true; break;    // the right mouse button too
 		case 8: case 46: clear = true; break;
 		}
 	int n = int(m_rows.size());
 	m_at = ((m_at + dy) % n + n) % n;
+	int show = std::min(shown(), n);
+	m_first = std::clamp(m_first, std::max(0, m_at - show + 1), m_at);
+	if (mouse.wheel)
+	{
+		m_first = std::clamp(m_first - mouse.wheel * 2, 0, n - show);
+		m_at = std::clamp(m_at, m_first, m_first + show - 1);
+	}
+	if (mouse.moved)
+	{
+		bool on = false;
+		int x = int(mouse.x * W), y = int(mouse.y * H), top, high;
+		for (int i = m_first; i < m_first + show && !on; i++)
+		{
+			place(i, top, high);
+			if (x >= 0 && x < W && y >= top && y < top + high)
+			{
+				m_at = i;
+				on = true;
+			}
+		}
+		place(m_first + show - 1, top, high);
+		if (mouse.click && on)
+		{
+			// a value: its left half goes down, its right half up
+			const row &r = m_rows[m_at];
+			if (r.change)
+				dx = x < W - 60 - width("< " + r.value() + " >", 3) / 2 ? -1 : 1;
+			else
+				ok = true;
+		}
+		else if (mouse.click && y >= top + high && y < top + high + 34 && m_first + show < n)
+			m_at = m_first = std::min(m_first + show - 1, n - show);       // the V under a long list
+		else if (mouse.click && y >= 100 && y < 136 && m_first > 0)
+			m_at = m_first = std::max(m_first - show + 1, 0);              // and the ^ over it
+	}
 	row &r = m_rows[m_at];
 	if (leave)
 		back();
@@ -346,9 +473,12 @@ bool menu::frame(double now)
 	{
 		auto press = r.press;       // it may rebuild the rows
 		press();
+		clicked = !m_open && mouse.click;
 	}
 	else if (ok && r.change)
 		r.change(1);
+	n = int(m_rows.size());
+	m_first = std::clamp(m_first, std::max(0, m_at - std::min(shown(), n) + 1), m_at);
 	if (!m_open)
 	{
 		m_ctl.grab = false;
@@ -358,43 +488,196 @@ bool menu::frame(double now)
 	return m_open;
 }
 
+// The front page is the splash with the lower half cleared: its logo and title, moved up
+// (the grey is worked out again, so no edge shows), and the rows under them.
+void menu::draw_front(bitmap_rgb32 &pic) const
+{
+	constexpr int UP = 190, FROM = 280, TO = 600;       // the splash's logo, title and our credit line
+	int w, h;
+	const std::vector<uint32_t> &px = splash_picture(w, h);
+	static std::vector<uint32_t> back;
+	if (back.empty())
+	{
+		back.resize(size_t(W) * H);
+		for (int y = 0; y < H; y++)
+			for (int x = 0; x < W; x++)
+			{
+				int g = int(grey(x, y)), from = y + UP;
+				uint32_t c = uint32_t(g << 16 | g << 8 | std::min(g + 3, 255));
+				if (from >= FROM && from < TO && w == W && h == H
+					&& (std::abs(int(px[size_t(from) * W + x] >> 16 & 255) - int(grey(x, from))) > 2
+						|| std::abs(int(px[size_t(from) * W + x] >> 8 & 255) - int(grey(x, from))) > 2))
+				{
+					float k = grey(x, y) / grey(x, from);
+					uint32_t s = px[size_t(from) * W + x];
+					c = 0;
+					for (int b : { 16, 8, 0 })
+						c |= uint32_t(std::min(255.0f, (s >> b & 255) * k + 0.5f)) << b;
+				}
+				back[size_t(y) * W + x] = c;
+			}
+	}
+	std::copy(back.begin(), back.end(), pic.data.begin());
+	for (int i = 0; i < int(m_rows.size()); i++)
+	{
+		int y, high;
+		place(i, y, high);
+		if (i == m_at)
+		{
+			box(pic, 400, y, 480, high, 0x161618);
+			box(pic, 400, y, 8, high, RED);
+		}
+		middle(pic, y + 18, 5, m_rows[i].label, i == m_at ? WHITE : 0x161618);
+	}
+	middle(pic, H - 100, 2, "The Grid \xa9 2000 Midway Games Inc.", 0x202024);
+	middle(pic, H - 72, 2, "A free fan project, not affiliated with or endorsed by the rights holders.", 0x202024);
+	middle(pic, H - 44, 2, "Requires your own copy of the game.", 0x202024);
+}
+
+void menu::draw_card(bitmap_rgb32 &pic) const
+{
+	struct line { const char *what; controls::action a, b; const char *key, *pad; };
+	using c = controls;
+	static const line LINES[] = {
+		{ "MOVE", c::NONE, c::NONE, nullptr, "left stick" }, { "AIM", c::NONE, c::NONE, "mouse", "right stick" },
+		{ "FIRE", c::TRIGGER, c::NONE, nullptr, nullptr }, { "JUMP", c::THUMB, c::NONE, nullptr, nullptr },
+		{ "SUPERMOVE", c::SUPERMOVE, c::NONE, nullptr, nullptr }, { "HALF SPEED", c::HALF, c::NONE, nullptr, "stick part of the way" },
+		{ "START", c::START, c::NONE, nullptr, nullptr }, { "COIN", c::COIN, c::NONE, nullptr, nullptr },
+		{ "CABINET KEYPAD", c::K0, c::K9, nullptr, "hold back" }, { "OPTIONS MENU", c::NONE, c::NONE, "esc, f1", "start + back" },
+		{ "FULL SCREEN", c::NONE, c::NONE, "f11, alt + enter", "-" } };
+	text(pic, 420, 140, 2, "KEYBOARD AND MOUSE", GOLD);
+	text(pic, 860, 140, 2, "GAMEPAD", GOLD);
+	auto first = [this](c::action a) {
+		std::string s = m_ctl.bound(a, false);
+		return s.empty() ? std::string("-") : s.substr(0, s.find(','));
+	};
+	int y = 184;
+	for (const line &l : LINES)
+	{
+		std::string key = l.key ? l.key : "", gp = l.pad ? l.pad : "";
+		if (l.a == c::NONE && !l.key)
+			for (auto a : { c::UP, c::LEFT, c::DOWN, c::RIGHT })
+			{
+				key += (key.empty() ? "" : "  ") + first(a);
+			}
+		else if (l.b != c::NONE)
+			key = first(l.a) + " to " + first(l.b);
+		else if (key.empty())
+			key = m_ctl.bound(l.a, false);
+		if (gp.empty())
+			gp = m_ctl.bound(l.a, true) + (l.a == c::COIN ? (m_ctl.bound(l.a, true).empty() ? "tap back" : ", tap back") : "");
+		for (std::string *s : { &key, &gp })
+		{
+			if (s->empty())
+				*s = "-";
+			for (char &ch : *s)
+				ch = char(toupper(uint8_t(ch)));
+		}
+		text(pic, 60, y, 3, l.what, WHITE);
+		text(pic, 420, y, 3, key, GREY);
+		text(pic, 860, y, 3, gp, GREY);
+		y += 46;
+	}
+	if (frontend::has_touch)
+		text(pic, 60, y - 6, 2, "Touch: move with the left thumb, drag on the right to aim, also from a held button.", GREY);
+	text(pic, 60, y + (frontend::has_touch ? 17 : 6), 2, "Aiming up and down needs the cabinet's free look code: 373# on the keypad at the fighter select.", GREY);
+}
+
+// Midway's team as the game's own credits list it (its script at 0x3781B), then ours
+void menu::draw_credits(bitmap_rgb32 &pic) const
+{
+	static const char *const LINES[][2] = {
+		{ "Design and Software", "Ed Boon, Mike Boon, Alan Villani, Nigel Casey" },
+		{ "Design and Game Engine", "Todd Allen" },
+		{ "Design, Graphics and Animation", "Mike Taran, John Vogel, Steve Beran, Tony Goskie" },
+		{ "Music and Sound", "Dan Forden" },
+		{ "Game Testers / Analysts", "Paulo Garcia, Brian Lebaron, Eddie Ferrier" },
+		{ "Cabinet Art", "Taaron Silverstein" },
+		{ "The Voice of the Host", "Herman Sanchez" } };
+	text(pic, 60, 140, 3, "THE GRID  \xa9 2000 MIDWAY GAMES INC.", GOLD);
+	int y = 188;
+	for (auto &l : LINES)
+	{
+		text(pic, 60, y, 2, l[0], GREY);
+		text(pic, 440, y, 2, l[1], WHITE);
+		y += 36;
+	}
+	text(pic, 60, y, 2, "The Grid Design Team, as the game lists it. Its own credits name everyone else at Midway.", GREY);
+	y += 72;
+	// one line each: what somebody did, and their name
+	static const char *const OURS[][2] = {
+		{ "With code from MAME", "Aaron Giles and the MAME team (BSD-3-Clause)" },
+		{ "Menu letters", "DejaVu Sans" } };
+	text(pic, 60, y, 3, "RECOMPILED BY KILLERS' HEAVEN, 2026", GOLD);
+	y += 48;
+	for (auto &l : OURS)
+	{
+		text(pic, 60, y, 2, l[0], GREY);
+		text(pic, 440, y, 2, l[1], WHITE);
+		y += 36;
+	}
+	text(pic, 60, y + 14, 2, "A free fan project, not affiliated with or endorsed by Midway, Warner Bros. or any rights holder.", GREY);
+}
+
 void menu::draw(bitmap_rgb32 &pic, const bitmap_rgb32 &behind)
 {
 	if (pic.w != W || pic.h != H)
 		pic.resize(W, H);
+	if (m_page == FRONT)
+	{
+		draw_front(pic);
+		return;
+	}
 	for (int y = 0; y < H; y++)
 		for (int x = 0; x < W; x++)
-			pic.pix(y, x) = behind.w > 0 ? behind.data[size_t(y) * behind.h / H * behind.w + size_t(x) * behind.w / W] >> 3 & 0x1f1f1f : 0;
-	text(pic, 60, 46, 5, TITLES[m_page], WHITE);
-	box(pic, 60, 92, W - 120, 4, RED);
-	constexpr int SHOW = 12, STEP = 46, TOP = 124;
-	int n = int(m_rows.size()), first = std::clamp(m_at - SHOW / 2, 0, std::max(0, n - SHOW));
-	for (int i = first; i < std::min(n, first + SHOW); i++)
+			if (behind.w > 0)
+				pic.pix(y, x) = behind.data[size_t(y) * behind.h / H * behind.w + size_t(x) * behind.w / W] >> 3 & 0x1f1f1f;
+			else
+				pic.pix(y, x) = uint32_t(grey(x, y) / 5) * 0x010101;
+	if (m_editing)
+		return;
+	text(pic, 60, 54, 5, TITLES[m_page], WHITE);
+	box(pic, 60, 106, W - 120, 4, RED);
+	if (m_page == CARD)
+		draw_card(pic);
+	else if (m_page == CREDITS)
+		draw_credits(pic);
+	int n = int(m_rows.size()), show = std::min(shown(), n), y = 0, high = 0;
+	for (int i = m_first; i < m_first + show; i++)
 	{
 		const row &r = m_rows[i];
-		int y = TOP + (i - first) * STEP;
+		place(i, y, high);
 		bool sel = i == m_at;
 		if (sel)
-			box(pic, 48, y - 11, W - 96, 43, 0x3a3006);
-		text(pic, 60, y, 3, r.label, sel ? GOLD : WHITE);
+		{
+			box(pic, 48, y, W - 96, high, 0x3a3006);
+			box(pic, 48, y, 4, high, RED);
+		}
+		text(pic, 64, y + 17, 3, r.label, sel ? GOLD : WHITE);
 		std::string v = r.value ? r.value() : "";
+		for (char &ch : v)
+			ch = char(toupper(uint8_t(ch)));
 		if (sel && m_waiting)
-			v = m_page == PAD ? "PRESS A BUTTON" : "PRESS A KEY";
+			v = m_page == PAD ? "PRESS A BUTTON" : "PRESS A KEY OR MOUSE BUTTON";
 		else if (sel && r.change)
 			v = "< " + v + " >";
-		int room = (W - 120 - width(r.label, 3) - 30) / 18;
-		if (int(v.size()) > room)
-			v = v.substr(0, std::max(0, room - 2)) + "..";
-		text(pic, W - 60 - width(v, 3), y, 3, v, sel ? GOLD : GREY);
+		int room = W - 124 - width(r.label, 3) - 30;
+		if (width(v, 3) > room)
+		{
+			while (!v.empty() && width(v + "..", 3) > room)
+				v.pop_back();
+			v += "..";
+		}
+		text(pic, W - 60 - width(v, 3), y + 17, 3, v, sel ? GOLD : GREY);
 	}
-	if (first > 0)
-		text(pic, W / 2 - 7, TOP - 24, 3, "^", GREY);
-	if (first + SHOW < n)
-		text(pic, W / 2 - 7, TOP + SHOW * STEP - 8, 3, "V", GREY);
+	if (m_first > 0)
+		text(pic, W / 2 - 7, 118, 3, "^", GREY);
+	if (m_first + show < n)
+		text(pic, W / 2 - 7, y + high + 8, 2, "V", GREY);
 	if (m_page == STICKS)
 	{
 		// the 49 positions, and where the left stick is now
-		int sx, sy, x0 = 60, y0 = TOP + n * STEP + 2, d = 13;
+		int sx, sy, x0 = 60, y0 = y + high + 10, d = 15;
 		m_ctl.stick_step(sx, sy);
 		for (int j = 0; j < 7; j++)
 			for (int i = 0; i < 7; i++)
@@ -402,9 +685,9 @@ void menu::draw(bitmap_rgb32 &pic, const bitmap_rgb32 &behind)
 				bool here = i - 3 == sx && 3 - j == sy, walks = std::max(std::abs(i - 3), std::abs(j - 3)) >= 2;
 				box(pic, x0 + i * d, y0 + j * d, d - 2, d - 2, here ? GOLD : walks ? 0x6a6a6a : 0x303030);
 			}
-		text(pic, x0 + 7 * d + 20, y0 + 20, 2, "THE LEFT STICK NOW. LIGHT SQUARES: THE GAME WALKS.", GREY);
+		text(pic, x0 + 7 * d + 20, y0 + 42, 2, "The left stick now. Light squares: the game walks.", GREY);
 	}
 	const char *hint = m_waiting ? (m_page == PAD ? "BACK: LEAVE IT AS IT IS" : "ESC: LEAVE IT AS IT IS") : m_rows[m_at].hint;
-	text(pic, 60, H - 74, 2, hint, WHITE);
-	text(pic, 60, H - 42, 2, "ARROWS OR D-PAD: CHOOSE AND CHANGE   ENTER OR A: OK   ESC OR B: BACK", GREY);
+	text(pic, 60, H - 76, 2, hint, WHITE);
+	text(pic, 60, H - 42, 2, "ARROWS, D-PAD OR MOUSE: CHOOSE AND CHANGE     ENTER OR A: OK     ESC OR B: BACK", GREY);
 }

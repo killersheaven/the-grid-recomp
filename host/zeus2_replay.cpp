@@ -8,6 +8,7 @@
 //   --flat-full  draw the 2D layer at full scale too (default: native grid, scaled up)
 //   --tween      check in-between pictures: t = 0 must give the picture shown, t = 1 the next one
 //   --threads n  drawing threads (default: half the CPU's)
+//   --light      light the 3D models (ZEUS2-MICROCODE.md 75); pictures then differ from MAME's
 //   --cabinet    the cabinet's pixel and texel rules (ZEUS2.md 46); pictures then differ from MAME's
 
 #include "zeus2_capture.h"
@@ -56,7 +57,7 @@ int main(int argc, char **argv)
 	std::vector<std::string> files;
 	std::string ppm;
 	int scale = 1, threads = 0;
-	bool speed = false, flat_full = false, cabinet = false, tween = false;
+	bool speed = false, flat_full = false, cabinet = false, tween = false, light = false;
 	for (int i = 1; i < argc; i++)
 	{
 		std::string a = argv[i];
@@ -66,6 +67,7 @@ int main(int argc, char **argv)
 		else if (a == "--flat-full") flat_full = true;
 		else if (a == "--cabinet") cabinet = true;
 		else if (a == "--tween") tween = true;
+		else if (a == "--light") light = true;
 		else if (a == "--threads" && i + 1 < argc) threads = atoi(argv[++i]);
 		else files.push_back(a);
 	}
@@ -86,6 +88,7 @@ int main(int argc, char **argv)
 		zeus2_video our(scale, threads);
 		our.set_flat_native(!flat_full);
 		our.set_cabinet_rules(cabinet);
+		our.set_lighting(light);
 		our.set_recording(tween);
 		zeus2_capture::hand_over(ref, our);
 		std::string name = path.substr(path.find_last_of("/\\") + 1);

@@ -16,6 +16,8 @@ $CXX -c host/dcs2.cpp -o build/obj/dcs2.o
 $CXX -c host/board.cpp -o build/obj/board.o
 $CXX -c host/controls.cpp -o build/obj/controls.o
 $CXX -c host/menu.cpp -o build/obj/menu.o
+$CXX -c host/title_text.cpp -o build/obj/title_text.o
+$CXX -c host/touch.cpp -o build/obj/touch.o
 $CXX -c host/audio_out.cpp -o build/obj/audio_out.o
 $CXX -c host/main.cpp -o build/obj/main.o
 $CXX -c host/frontend_win32.cpp -o build/obj/frontend_win32.o

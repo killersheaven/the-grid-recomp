@@ -118,8 +118,8 @@ def build_native(a, repo, build, ndk, abi):
     o = lambda name: os.path.join(obj, name + ".o")
     jobs = []
     core = []
-    for d, name in ((gen, "zeus2"), (gen, "adsp2100"), (H, "dcs2"), (H, "lifted_cpu"), (R, "zeus2_video"),
-                    (H, "c3x_float"), (H, "board"), (H, "controls"), (H, "menu"), (H, "main")):
+    for d, name in ((gen, "zeus2"), (gen, "adsp2100"), (H, "dcs2"), (H, "lifted_cpu"), (R, "zeus2_video"), (R, "grid_text"),
+                    (H, "c3x_float"), (H, "board"), (H, "controls"), (H, "menu"), (H, "title_text"), (H, "touch"), (H, "main")):
         opt = ["-O3"] if name == "zeus2_video" else []
         jobs.append(cxx + opt + ["-c", os.path.join(d, name + ".cpp"), "-o", o(name)])
         core.append(o(name))
@@ -149,7 +149,7 @@ def build_native(a, repo, build, ndk, abi):
         run([os.path.join(llvm, "llvm-strip" + exe), "--strip-unneeded", os.path.join(libs, name)])
     if a.tests:
         run(link + core + [o("audio_out_none"), o("frontend_sdl_none"), "-o", os.path.join(out, "zeus2host_lifted")])
-        run(link + [o("zeus2_replay"), o("zeus2"), o("c3x_float"), o("zeus2_video"), "-o", os.path.join(out, "zeus2_replay")])
+        run(link + [o("zeus2_replay"), o("zeus2"), o("c3x_float"), o("zeus2_video"), o("grid_text"), "-o", os.path.join(out, "zeus2_replay")])
     return libs
 
 
