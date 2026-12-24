@@ -23,6 +23,10 @@ Port version **v0.1.0-alpha** supports the original **The Grid arcade v1.2 ROM r
 
 The builder validates all 13 files by size and CRC. Supply your own v1.2 folder or ZIP. The native builder does not require a separate system BIOS or PIC dump; `pic16c57.u76` is part of the complete MAME reference set, not a required input to this build script. The build requires the [pinned MAME source](https://github.com/mamedev/mame/tree/a73f65ad9f576c5cf33709c2ce78edafa25f0491) for reference video and sound components, but does not launch the MAME emulator. No original game files or generated code are shipped.
 
+## Known issues
+
+**Android sound is broken on the Retroid Pocket Nova.** You may hear quiet, glitchy or distorted audio. Use **Options > Sound** to mute or restore playback without changing **Volume**. Sound defaults to on. The switch remembers your choice across sessions. Some textures and effects also render incorrectly. Please include the device, operating system, build revision and relevant log lines in reports. Leave out game files and saves.
+
 ## Building it from your own ROMs
 
 `python -I tools/build_grid.py <your v1.2 ROM folder or .zip>` checks the files, lifts the game's code and builds the program, (build time varies by machine). It ends with the file that starts the game. `--android` builds the app too.
@@ -31,7 +35,7 @@ It needs Python 3, g++ (Windows: MinGW-w64; Linux: also `libsdl2-dev` and `pkg-c
 
 ## Playing (development build)
 
-The lifted build plays The Grid v1.2 in a window with live sound. Our own Zeus 2 code runs the video chip, drawing and timing both (`--video mame` for MAME's, `--zeus-shadow` to check ours against it); MAME's ADSP-2100 core (BSD-3) runs the sound board's own program. Sound plays about 70 ms behind the game, through Windows' waveOut. On exit the log lists stalls, sound gaps (the queue ran dry) and the least, average and most delay.
+The windowed build requests live sound after fast-forward. Our own Zeus 2 code runs the video chip, drawing and timing both (`--video mame` for MAME's, `--zeus-shadow` to check ours against it); MAME's ADSP-2100 core (BSD-3) runs the sound board's own program. The Windows waveOut backend targets a 70 ms queue. On exit the log lists stalls, sound gaps (the queue ran dry) and the least, average and most delay.
 
 `build/zeus2host_lifted.exe <image dir> --window --sound <rom dir> --nvram <folder> --out <folder> --snap 0`
 
@@ -44,8 +48,6 @@ The lifted build plays The Grid v1.2 in a window with live sound. Our own Zeus 2
 3. Copy the unzipped v1.2 ROM files (`thegrid-12.u10` to `.u13`, `the_grid.u2` to `.u4`, `the_grid.u18` to `.u23`) straight into `Android/data/com.killersheaven.thegrid/files/`, over USB or with `adb push`. Start it again.
 
 The same folder holds `log.txt`, `save/` (settings, scores, PINs; saved when you leave the app) and, if you want them, `controls.txt` (`--controls` format) and `options.txt` (options from below, for example `--scale 2`). Removing the app deletes the folder. In-between pictures are on only for screens of 90 Hz or more. L2/R2 also work with a handheld's analog triggers turned off.
-
-**Sound:** Options > Sound switches live audio off and on without changing Volume. Sound defaults to on. Playback on the Retroid Pocket Nova has been reported as quiet and distorted.
 
 **Front menu:** after the splash the program opens on Start Game, Options, Controls, Credits and Quit. Keyboard, mouse, gamepad and touch (Android) all work. Esc, F1 or Start + Back opens the options over the game. `--no-menu` goes straight to the game, and so does any run with `--frames`.
 
