@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Our own placeholder drawing (a floor grid and a sight), no game art. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp" android:height="96dp" android:viewportWidth="96" android:viewportHeight="96">
+    <path android:fillColor="#FF101216" android:pathData="M0,0h96v96h-96z" />
+    <path android:strokeColor="#FF2FA84F" android:strokeWidth="2"
+        android:pathData="M0,56h96 M0,64h96 M0,76h96 M0,92h96 M48,56v40 M36,56L12,96 M60,56L84,96 M24,56L0,74 M72,56L96,74" />
+    <path android:strokeColor="#FFD03030" android:strokeWidth="4"
+        android:pathData="M48,18a16,16 0,1 1,0 32a16,16 0,1 1,0 -32z M48,10v14 M48,44v14 M24,34h14 M58,34h14" />
+</vector>

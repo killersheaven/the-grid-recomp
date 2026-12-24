@@ -1,0 +1,24 @@
+# Never commit game data or anything derived from it
+work/
+generated/
+captures/
+*.bin
+*.zip
+*.chd
+*.dis
+*.z2cap
+*.exe
+*.o
+__pycache__/
+mame_float.inc
+build/
+build-linux/
+build-android/
+*.apk
+*.keystore
+mame_int.inc
+*.jpg
+*.jp2
+*.pdf
+*.webp
+*.svg
