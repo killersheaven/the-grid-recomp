@@ -152,7 +152,11 @@ int main(int argc, char **argv)
 		tap(PAD_DOWN); tap(PAD_RIGHT); CHECK(s.aspect == frontend::ASPECT_STRETCH);
 		key(40); key(39); CHECK(s.fullscreen);          // the arrow keys do the same
 		key(40); key(37); CHECK(!s.smooth);
-		key(40); key(37); CHECK(s.volume == 95);
+		key(40); CHECK(s.sound_enabled && s.live_volume() == 1.0f);
+		key(37); CHECK(!s.sound_enabled && s.live_volume() == 0.0f);
+		key(40); key(37); CHECK(s.volume == 95 && s.live_volume() == 0.0f);
+		key(38); tap(PAD_RIGHT); CHECK(s.sound_enabled && s.live_volume() == 0.95f);
+		tap(PAD_LEFT); key(40);
 		c.pad.buttons = PAD_LEFT;                       // held: repeats
 		for (int i = 0; i < 60; i++) m.frame(now += 0.02);
 		CHECK(s.volume < 60 && s.volume > 0);
@@ -209,6 +213,7 @@ int main(int argc, char **argv)
 			content << saved.rdbuf();
 			CHECK(content.str().find("title_text") == std::string::npos);
 		}
+		CHECK(!s2.sound_enabled && s2.live_volume() == 0.0f);
 		CHECK(s2.game_text == s.game_text);
 		CHECK(!settings().lighting && s2.lighting == s.lighting);
 		{
@@ -227,7 +232,7 @@ int main(int argc, char **argv)
 		c.pad = {};
 		m.open();
 		key(38); key(38); key(13);                      // up from the top: quit, then reset everything
-		CHECK(s.scale == 1 && s.volume == 100 && c.save() == controls().save());
+		CHECK(s.scale == 1 && s.sound_enabled && s.volume == 100 && c.save() == controls().save());
 		key(40); CHECK(!key(13) && m.quit);
 		// the front menu, with keys, a gamepad and a pointer
 		m.open(true);

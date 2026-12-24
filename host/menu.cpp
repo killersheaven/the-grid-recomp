@@ -143,6 +143,7 @@ bool settings::load(const std::string &path, controls &ctl)
 		long i = strtol(v.c_str(), &end, 10);
 		bool num = !v.empty() && !*end, ok = true;
 		if (k == "scale" && num) scale = int(std::clamp(i, 1L, 4L));
+		else if (k == "sound_enabled" && num) sound_enabled = i != 0;
 		else if (k == "volume" && num) volume = int(std::clamp(i, 0L, 100L));
 		else if (k == "game_text" && (v == "sharp" || v == "original")) game_text = v == "sharp";
 		else if (k == "lighting" && num) lighting = i != 0;
@@ -166,7 +167,7 @@ bool settings::save(const std::string &path, const controls &ctl) const
 		f << "# The Grid: settings from the options menu, which writes this file again.\n"
 			"# aspect: 4:3, stretch or square; pacing: original or smooth; key and pad names as in host/controls.cpp\n"
 			"scale = " << scale << "\naspect = " << (aspect == frontend::ASPECT_43 ? "4:3" : aspect == frontend::ASPECT_STRETCH ? "stretch" : "square")
-			<< "\nfullscreen = " << int(fullscreen) << "\npacing = " << (smooth ? "smooth" : "original") << "\nvolume = " << volume
+			<< "\nfullscreen = " << int(fullscreen) << "\npacing = " << (smooth ? "smooth" : "original") << "\nvolume = " << volume << "\nsound_enabled = " << int(sound_enabled)
 			<< "\nlighting = " << int(lighting)
 			<< "\ngame_text = " << (game_text ? "sharp" : "original")
 			<< "\n"
@@ -295,6 +296,8 @@ void menu::go(page p, int at)
 			add({ "FULL SCREEN", [&s, on_off] { return on_off(s.fullscreen); }, [&s](int) { s.fullscreen = !s.fullscreen; }, nullptr, "F11 OR ALT + ENTER AT ANY TIME." });
 		add({ "FRAME PACING", [&s] { return std::string(s.smooth ? "SMOOTH (114 A SECOND)" : "ORIGINAL (57 A SECOND)"); },
 			[&s](int) { s.smooth = !s.smooth; }, nullptr, "THE GAME'S SPEED IS THE SAME. SMOOTH WANTS A 120 HZ SCREEN." });
+		add({ "SOUND", [&s, on_off] { return on_off(s.sound_enabled); }, [&s](int) { s.sound_enabled = !s.sound_enabled; }, nullptr,
+			"MUTE OR RESTORE AUDIO WITHOUT CHANGING THE VOLUME." });
 		add({ "VOLUME", [&s] { return number("%.0f", s.volume); }, [&s](int d) { s.volume = std::clamp((s.volume + d * 5) / 5 * 5, 0, 100); }, nullptr });
 		if (frontend::has_touch)
 			add({ "TOUCH CONTROLS", [&c] { return std::string(c.fingers.mode == touch::AUTO ? "AUTO" : c.fingers.mode == touch::ON ? "ALWAYS" : "OFF"); },

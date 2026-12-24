@@ -45,6 +45,8 @@ The lifted build plays The Grid v1.2 in a window with live sound. Our own Zeus 2
 
 The same folder holds `log.txt`, `save/` (settings, scores, PINs; saved when you leave the app) and, if you want them, `controls.txt` (`--controls` format) and `options.txt` (options from below, for example `--scale 2`). Removing the app deletes the folder. In-between pictures are on only for screens of 90 Hz or more. L2/R2 also work with a handheld's analog triggers turned off.
 
+**Sound:** Options > Sound switches live audio off and on without changing Volume. Sound defaults to on. Playback on the Retroid Pocket Nova has been reported as quiet and distorted.
+
 **Front menu:** after the splash the program opens on Start Game, Options, Controls, Credits and Quit. Keyboard, mouse, gamepad and touch (Android) all work. Esc, F1 or Start + Back opens the options over the game. `--no-menu` goes straight to the game, and so does any run with `--frames`.
 
 Use the same folder for `--nvram` and `--out` to keep settings, scores and PINs. The first start shows the self-test, then a link search that Start skips.

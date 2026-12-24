@@ -18,6 +18,8 @@ struct settings
 	bool fullscreen = false;
 	bool smooth = true;         // a picture between each two of the game's (PLAN.md 3b)
 	int volume = 100;
+	bool sound_enabled = true;
+	float live_volume() const { return sound_enabled ? volume / 100.0f : 0.0f; }
 	bool game_text = true;      // the game's letters drawn again, sharp (runtime/grid_text.h)
 	bool lighting = false;      // 3D models lit as the cabinet does, still being checked (zeus2_video.h)
 

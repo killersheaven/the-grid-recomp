@@ -242,7 +242,7 @@ int host_main(int argc, char **argv)
 	}
 	if (window && !sound.empty())
 	{
-		b.dcs.keep_live = audio.open(int(dcs2_board::OUT_RATE), set.volume / 100.0f);
+		b.dcs.keep_live = audio.open(int(dcs2_board::OUT_RATE), set.live_volume());
 		if (!b.dcs.keep_live)
 			fprintf(stderr, "no sound device; playing without sound\n");
 	}
@@ -303,7 +303,7 @@ int host_main(int argc, char **argv)
 	auto apply = [&] {
 		if (window)
 			frontend::set_view(frontend::aspect(set.aspect), set.fullscreen);
-		audio.set_volume(set.volume / 100.0f);
+		audio.set_volume(set.live_volume());
 		if (!b.our_video())
 			return;
 		b.our_video()->set_lighting(lighting || (window && set.lighting));
