@@ -53,6 +53,7 @@
 
 #include "board.h"
 #include "controls.h"
+#include "cores.h"
 #include "audio_out.h"
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -70,6 +71,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <ctime>
 #include <string>
 
 namespace {
@@ -111,11 +113,47 @@ void write_wav(const std::string &path, const std::vector<int16_t> &s, int rate)
 }
 
 // the log, and on Android the system log too, where adb can read it
+#ifdef __ANDROID__
+extern "C" const char *SDL_AndroidGetExternalStoragePath(void);
+
+// The system's own log only goes back a few minutes. This one stays in the app's
+// folder on the shared storage (Android/data/<app>/files), this and the last megabyte.
+static void keep_note(const std::string &s)
+{
+	static FILE *f = [] {
+		const char *dir = SDL_AndroidGetExternalStoragePath();
+		if (!dir)
+			return static_cast<FILE *>(nullptr);
+		std::string path = std::string(dir) + "/log.txt";
+		FILE *old = fopen(path.c_str(), "r");
+		if (old)
+		{
+			fseek(old, 0, SEEK_END);
+			long size = ftell(old);
+			fclose(old);
+			if (size > 1000000)
+				rename(path.c_str(), (std::string(dir) + "/log-old.txt").c_str());
+		}
+		return fopen(path.c_str(), "a");
+	}();
+	if (!f)
+		return;
+	time_t now = time(nullptr);
+	char when[32] = "";
+	tm local = {};
+	if (localtime_r(&now, &local))
+		strftime(when, sizeof when, "%m-%d %H:%M:%S", &local);
+	fprintf(f, "%s %s\n", when, s.c_str());
+	fflush(f);
+}
+#endif
+
 static void sound_note(const std::string &s)
 {
 	fprintf(stderr, "%s\n", s.c_str());
 #ifdef __ANDROID__
 	__android_log_print(ANDROID_LOG_INFO, "GridSound", "%s", s.c_str());
+	keep_note(s);
 #endif
 }
 
@@ -148,6 +186,7 @@ int host_main(int argc, char **argv)
 	std::vector<uint32_t> watch;
 	std::vector<int> ram_at;
 	int rescale_at = -1, rescale_to = 1;
+	std::string cores = use_fast_cores();     // before the board starts its drawing threads
 	board b;
 	for (int i = 2; i < argc; i++)
 	{
@@ -266,6 +305,8 @@ int host_main(int argc, char **argv)
 	}
 	if (b.dcs.keep_live)
 		sound_note("sound device: " + audio.device());
+	if (!cores.empty())
+		sound_note(cores);
 	b.dcs.keep_samples = !wav.empty();
 	if (window && !dips_given)
 		b.in.dips = set.dips;
@@ -279,8 +320,16 @@ int host_main(int argc, char **argv)
 			return;
 		int now = b.operator_volume(!raising);
 		settled = now >= 0 ? settled + 1 : 0;
-		if (frame < fast + 100 || settled < 120 || (!raising && now != 40))
+		if (frame < fast + 100 || settled < 120 || (!raising && now < 40))
 			return;
+		// 40 is the factory's; in between, the game was closed while this was raising it.
+		// An older version noted it as done too early, so there it may be the player's own.
+		if (!raising && now > 40 && now < 90 && set.volume_tried)
+		{
+			raise_volume = false;
+			set.volume_raised = true;
+			return;
+		}
 		if (now < 90 && raising++ < 3600)
 		{
 			if (raising % 120 < 110)            // let go now and then: held since before the game was up, it is ignored
@@ -290,7 +339,7 @@ int host_main(int argc, char **argv)
 		if (raised_at < 0)
 		{
 			raised_at = frame;
-			sound_note("arcade volume raised from the factory's 40 to " + std::to_string(now));
+			sound_note("arcade volume raised to " + std::to_string(now));
 		}
 		// give the game's last step time to settle, then save both at once: an app
 		// that is closed the hard way saves nothing any more
@@ -303,6 +352,7 @@ int host_main(int argc, char **argv)
 			b.save_nvram(out);
 		sound_note("arcade volume saved");
 		set.volume_raised = true;
+		set.volume_tried = false;
 		if (!settings_file.empty())
 			set.save(settings_file, ctl);
 	};
@@ -429,7 +479,8 @@ int host_main(int argc, char **argv)
 	double slowest = 0, last_sound = 0;
 	double speed_sum = 0, speed_most = 0, speed_draw = 0;       // for the 10-second note
 	auto speed_from = t0;
-	int speed_f = 0;
+	int speed_f = 0, speed_late = 0;
+	std::string speed_worst;
 	for (; f < frames && !leaving; f++)
 	{
 		if (window)
@@ -572,22 +623,30 @@ int host_main(int argc, char **argv)
 			double ms_work = ms_game + ms_draw + ms_msgs + ms_sound;
 			speed_sum += ms_work;
 			speed_draw += ms_draw;
-			speed_most = std::max(speed_most, ms_work);
+			if (ms_work > speed_most)
+			{
+				char s[120];
+				snprintf(s, sizeof s, "game %.1f, picture %.1f, window %.1f, sound %.1f", ms_game, ms_draw, ms_msgs, ms_sound);
+				speed_worst = s;
+				speed_most = ms_work;
+			}
+			speed_late += ms_work > 1000 / 57.135;
 			if (f == fast)
 				sound_note("start-up done in " + std::to_string(int(ms_since(speed_from))) + " ms");
 			if (f >= fast && (f - fast) % 570 == 0)         // every 10 s
 			{
 				if (b.dcs.keep_live && f > fast)
 					sound_note(audio.report() + ", master volume " + std::to_string(b.dcs.master_volume));
-				char s[200];
+				char s[400];
 				int n = f - speed_f;
 				if (f > fast)
 				{
-					snprintf(s, sizeof s, "speed: %.1f of 57.1 frames a second, a frame's work %.1f ms (picture %.1f, most %.1f), scale %d, in-betweens %s, paused %d times",
-						n * 1000 / ms_since(speed_from), speed_sum / n, speed_draw / n, speed_most, set.scale, tweening ? "on" : "off", tween_paused);
+					snprintf(s, sizeof s, "speed: %.1f of 57.1 frames a second, a frame's work %.1f ms (picture %.1f), %d too long, the longest %.1f (%s), scale %d, in-betweens %s, paused %d times",
+						n * 1000 / ms_since(speed_from), speed_sum / n, speed_draw / n, speed_late, speed_most, speed_worst.c_str(), set.scale, tweening ? "on" : "off", tween_paused);
 					sound_note(s);
 				}
 				speed_sum = speed_most = speed_draw = 0;
+				speed_late = 0;
 				speed_from = std::chrono::steady_clock::now();
 				speed_f = f;
 			}

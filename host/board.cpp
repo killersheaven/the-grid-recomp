@@ -185,11 +185,12 @@ bool board::save_nvram(const std::string &dir)
 
 int board::operator_volume(bool settled) const
 {
-	// byte 1 the volume, 28 the sum of 0-26 (low byte)
+	// byte 1 the volume, 28 the sum of 0-26 (low byte), which the game leaves
+	// a step or two behind after Volume Up
 	int sum = 0;
 	for (int i = 0; i < 0x27; i++)
 		sum += m_timekeeper[i];
-	return !settled || (m_timekeeper[2] == 15 && m_timekeeper[0x28] == (sum & 0xff)) ? m_timekeeper[1] : -1;
+	return !settled || (m_timekeeper[2] == 15 && ((sum - m_timekeeper[0x28]) & 0xff) <= 4) ? m_timekeeper[1] : -1;
 }
 
 void board::reset()

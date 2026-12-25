@@ -148,6 +148,7 @@ bool settings::load(const std::string &path, controls &ctl)
 		else if (k == "game_text" && (v == "sharp" || v == "original")) game_text = v == "sharp";
 		else if (k == "lighting" && num) lighting = i != 0;
 		else if (k == "volume_saved" && num) volume_raised = i != 0;
+		else if (k == "volume_raised" && num) volume_tried = i != 0;
 		else if (k == "dips" && v.size() == 4 && v.find_first_not_of("0123456789abcdef") == std::string::npos) dips = uint16_t(strtoul(v.c_str(), nullptr, 16));
 		else if (k == "title_text") { /* Legacy setting is obsolete; the earned credit stays enabled. */ }
 		else if (k == "fullscreen" && num) fullscreen = i != 0;
