@@ -147,7 +147,7 @@ bool settings::load(const std::string &path, controls &ctl)
 		else if (k == "volume" && num) volume = int(std::clamp(i, 0L, 100L));
 		else if (k == "game_text" && (v == "sharp" || v == "original")) game_text = v == "sharp";
 		else if (k == "lighting" && num) lighting = i != 0;
-		else if (k == "volume_raised" && num) volume_raised = i != 0;
+		else if (k == "volume_saved" && num) volume_raised = i != 0;
 		else if (k == "dips" && v.size() == 4 && v.find_first_not_of("0123456789abcdef") == std::string::npos) dips = uint16_t(strtoul(v.c_str(), nullptr, 16));
 		else if (k == "title_text") { /* Legacy setting is obsolete; the earned credit stays enabled. */ }
 		else if (k == "fullscreen" && num) fullscreen = i != 0;
@@ -177,7 +177,7 @@ bool settings::save(const std::string &path, const controls &ctl) const
 			"# aspect: 4:3, stretch or square; pacing: original or smooth; key and pad names as in host/controls.cpp\n"
 			"scale = " << scale << "\naspect = " << (aspect == frontend::ASPECT_43 ? "4:3" : aspect == frontend::ASPECT_STRETCH ? "stretch" : "square")
 			<< "\nfullscreen = " << int(fullscreen) << "\npacing = " << (smooth ? "smooth" : "original") << "\nvolume = " << volume << "\nsound_enabled = " << int(sound_enabled)
-			<< "\ndips = " << hex4(dips) << "\nvolume_raised = " << int(volume_raised)
+			<< "\ndips = " << hex4(dips) << "\nvolume_saved = " << int(volume_raised)
 			<< "\nlighting = " << int(lighting)
 			<< "\ngame_text = " << (game_text ? "sharp" : "original")
 			<< "\n"

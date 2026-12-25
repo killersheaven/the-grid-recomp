@@ -22,7 +22,7 @@ struct settings
 	float live_volume() const { return sound_enabled ? volume / 100.0f : 0.0f; }
 	bool game_text = true;      // the game's letters drawn again, sharp (runtime/grid_text.h)
 	uint16_t dips = 0xffff;     // the board's DIP switches, a 0 is a switch turned on
-	bool volume_raised = false; // the arcade game's own volume was raised once from the factory's 40
+	bool volume_raised = false; // the arcade game's own volume was raised once from the factory's 40, and saved (volume_raised, before, could be set without the save)
 	bool lighting = false;      // 3D models lit as the cabinet does, still being checked (zeus2_video.h)
 
 	// reads and writes `ctl` too. A line it can't read is skipped, with a note in the log.

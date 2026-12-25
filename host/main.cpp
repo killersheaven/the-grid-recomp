@@ -273,7 +273,7 @@ int host_main(int argc, char **argv)
 	if (window && !set.volume_raised)
 		raise_volume = true;
 	// It holds the cabinet's own Volume Up button, so the game does the rest itself.
-	int settled = 0, raising = 0;
+	int settled = 0, raising = 0, raised_at = -1;
 	auto raise = [&](int frame) {
 		if (!raise_volume)
 			return;
@@ -287,10 +287,21 @@ int host_main(int argc, char **argv)
 				ctl.press_for(controls::VOLUP, 2);
 			return;
 		}
+		if (raised_at < 0)
+		{
+			raised_at = frame;
+			sound_note("arcade volume raised from the factory's 40 to " + std::to_string(now));
+		}
+		// give the game's last step time to settle, then save both at once: an app
+		// that is closed the hard way saves nothing any more
+		if (now >= 90 && frame < raised_at + 120)
+			return;
 		raise_volume = false;
-		sound_note("arcade volume raised from the factory's 40 to " + std::to_string(now));
 		if (!window || now < 90)
 			return;
+		if (!out.empty())
+			b.save_nvram(out);
+		sound_note("arcade volume saved");
 		set.volume_raised = true;
 		if (!settings_file.empty())
 			set.save(settings_file, ctl);
