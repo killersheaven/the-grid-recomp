@@ -416,6 +416,9 @@ int host_main(int argc, char **argv)
 	bool open_test = options.test_wanted;       // from the menu before the game: once it is up
 	auto last = t0;
 	double slowest = 0, last_sound = 0;
+	double speed_sum = 0, speed_most = 0, speed_draw = 0;       // for the 10-second note
+	auto speed_from = t0;
+	int speed_f = 0;
 	for (; f < frames && !leaving; f++)
 	{
 		if (window)
@@ -555,8 +558,28 @@ int host_main(int argc, char **argv)
 				audio.push(b.dcs.live);
 			ms_sound = ms_since(t_sound);
 			b.dcs.live.clear();
-			if (b.dcs.keep_live && f > fast && (f - fast) % 570 == 0)      // every 10 s
-				sound_note(audio.report() + ", master volume " + std::to_string(b.dcs.master_volume));
+			double ms_work = ms_game + ms_draw + ms_msgs + ms_sound;
+			speed_sum += ms_work;
+			speed_draw += ms_draw;
+			speed_most = std::max(speed_most, ms_work);
+			if (f == fast)
+				sound_note("start-up done in " + std::to_string(int(ms_since(speed_from))) + " ms");
+			if (f >= fast && (f - fast) % 570 == 0)         // every 10 s
+			{
+				if (b.dcs.keep_live && f > fast)
+					sound_note(audio.report() + ", master volume " + std::to_string(b.dcs.master_volume));
+				char s[200];
+				int n = f - speed_f;
+				if (f > fast)
+				{
+					snprintf(s, sizeof s, "speed: %.1f of 57.1 frames a second, a frame's work %.1f ms (picture %.1f, most %.1f), scale %d, in-betweens %s, paused %d times",
+						n * 1000 / ms_since(speed_from), speed_sum / n, speed_draw / n, speed_most, set.scale, tweening ? "on" : "off", tween_paused);
+					sound_note(s);
+				}
+				speed_sum = speed_most = speed_draw = 0;
+				speed_from = std::chrono::steady_clock::now();
+				speed_f = f;
+			}
 			// pace to the board's frame rate; after a stall, carry on from here
 			auto now = std::chrono::steady_clock::now();
 			auto want = t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(b.now()));

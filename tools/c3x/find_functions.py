@@ -62,6 +62,21 @@ def canon(addr):
     return addr - 0x400000 if 0x400000 <= addr < 0x400000 + RAM_WORDS else addr
 
 
+def cached(fn):
+    """The image does not change, so what a word decodes to and whether a routine could
+    start there does not either. Every pointer pass asks for the same ones again."""
+    known = {}
+
+    def ask(*args):
+        try:
+            return known[args]
+        except KeyError:
+            known[args] = v = fn(*args)
+            return v
+    return ask
+
+
+decode = cached(decode)
 entries = {}   # addr -> reason
 
 
@@ -90,15 +105,57 @@ for t in a.table:
         add_entry(ram[base + i * stride + field], "table %X[%d]" % (base, i))
 
 import re
-invalid = set()
-text = {}           # addr -> MAME disassembly text
-for listing in a.listing:
-    for line in open(listing):
-        m = re.match(r"([0-9A-F]{6}): [0-9A-F]{8}  ?(.*)", line.rstrip("\n"))
-        if m:
-            text[int(m.group(1), 16)] = " ".join(m.group(2).split())
-            if not m.group(2).strip() or "??" in m.group(2):
-                invalid.add(int(m.group(1), 16))
+
+
+class Listing:
+    """addr -> MAME disassembly text. A listing has a line for every word but only few are
+    looked at, so a line is taken apart when it is asked for the first time."""
+    LINE = re.compile(r"([0-9A-F]{6}): [0-9A-F]{8}  ?(.*)")
+
+    def __init__(self, paths):
+        self.known, self.bad, self.parts = {}, set(), []
+        for path in paths:
+            lines = open(path).read().split("\n")
+            m, last = self.LINE.match(lines[0]), self.LINE.match(lines[-1] or lines[-2] if len(lines) > 1 else lines[0])
+            start, count = (int(m.group(1), 16), len(lines) - (not lines[-1])) if m else (0, 0)
+            if m and last and int(last.group(1), 16) == start + count - 1:
+                self.parts.insert(0, (start, start + count, lines))     # a later listing goes over an earlier one
+                continue
+            for x in range(len(lines)):         # not one line a word: take all of it now
+                m = self.LINE.match(lines[x])
+                if m:
+                    self.parts.insert(0, (int(m.group(1), 16), int(m.group(1), 16) + 1, [lines[x]]))
+
+    def __bool__(self):
+        return bool(self.parts)
+
+    def get(self, addr, default=""):
+        t = self.known.get(addr)
+        if t is None:
+            for lo, hi, lines in self.parts:
+                if lo <= addr < hi:
+                    m = self.LINE.match(lines[addr - lo])
+                    if m and int(m.group(1), 16) == addr:
+                        t = " ".join(m.group(2).split())
+                        if not t or "??" in t:
+                            self.bad.add(addr)
+                        break
+            else:
+                return default
+            if t is None:
+                return default
+            self.known[addr] = t
+        return t
+
+
+class Invalid:
+    """The words the disassembler could not decode."""
+    def __contains__(self, addr):
+        text.get(addr)
+        return addr in text.bad
+
+
+text, invalid = Listing(a.listing), Invalid()
 
 
 inline_kind = {}    # callee -> ("fixed", n) | ("zlist", 0) | ("jtab", n) | ("unknown", 0) | None
@@ -400,6 +457,7 @@ done = set()
 reject_why = {}
 
 
+@cached
 def plausible(t, limit=4000):
     """Filter for pointer seeds (data that only looks like a pointer): walk the would-be
     function (branches, not calls) and reject it if it leaves mapped memory, runs into
@@ -476,20 +534,23 @@ def gap_seeds():
     return new
 
 
+pointer_words = []      # (addr, target) of every word that reads as a pointer into the code ranges
+
+
 def pointer_seeds():
     new = []
-    scan = list(range(RAM_WORDS)) + [x for lo, hi in CODE_RANGES if lo >= RAM_WORDS for x in range(lo, hi)]
-    for pc in scan:
-        v = read(pc)
-        if v is None:
-            continue
+    if not pointer_words:
+        for pc in list(range(RAM_WORDS)) + [x for lo, hi in CODE_RANGES if lo >= RAM_WORDS for x in range(lo, hi)]:
+            v = read(pc)
+            if v is not None and in_code(canon(v)):
+                pointer_words.append((pc, canon(v)))
+    for pc, v in pointer_words:
         # Words marked as code can still be a pointer table that an earlier seed ran into
         # (A4C936-A4C95E, the button handlers). A pointer reads as ABSF of an unused
         # addressing form or ABSI, so scan those too, but not delay slots of real branches.
-        if is_code_word(pc) and (pc in slot_words or not in_code(canon(v))):
+        if pc in slot_words and is_code_word(pc):
             continue
-        v = canon(v)
-        if in_code(v) and v not in owner and v not in done and plausible(v):
+        if v not in owner and v not in done and plausible(v):
             entries.setdefault(v, "pointer@%06X" % pc)
             new.append(v)
     return new

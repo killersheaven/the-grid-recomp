@@ -11,13 +11,13 @@
 extern "C" uint32_t c3x_host_read(c3x_cpu *c, uint32_t addr)
 {
 	auto *self = static_cast<tms320c3x_device *>(c->host);
-	return self->bus().read(addr & 0x00FFFFFFu);
+	return self->mem_read(addr & 0x00FFFFFFu);
 }
 
 extern "C" void c3x_host_write(c3x_cpu *c, uint32_t addr, uint32_t data)
 {
 	auto *self = static_cast<tms320c3x_device *>(c->host);
-	self->bus().write(addr & 0x00FFFFFFu, data);
+	self->mem_write(addr & 0x00FFFFFFu, data);
 }
 
 extern "C" void c3x_host_special(c3x_cpu *c, int reg)
@@ -84,6 +84,39 @@ void tms320c3x_device::host_set_input(int line, int state)
 		C3X_I(&m_c, C3X_IF) |= m_irq_state & 0x0fu;
 }
 
+// A wait loop runs the same few blocks until an interrupt or the board changes
+// something, and neither can happen before this slice ends. So when the program is
+// back where it was marked with every register as it was, having touched only plain
+// memory and left that as it was too, each further round would be the same again:
+// count the cycles of all but the last one off at once. The last one runs as usual,
+// so the slice ends at the very instruction and cycle it would have ended at.
+void tms320c3x_device::mark(uint32_t pc)
+{
+	m_mark = m_c;
+	m_mark_pc = pc;
+	m_mark_left = 64;
+	m_mark_writes = 0;
+	m_mark_dirty = false;
+}
+
+void tms320c3x_device::skip_wait()
+{
+	m_mark_pc = NO_MARK;        // one look for each mark
+	int32_t round = m_mark.icount - m_c.icount;
+	if (m_mark_dirty || round <= 0 || memcmp(m_mark.r, m_c.r, sizeof(m_c.r)) || m_mark.bkmask != m_c.bkmask
+		|| m_mark.idling != m_c.idling || m_mark.lopower != m_c.lopower)
+		return;
+	for (int i = 0; i < m_mark_writes; i++)
+	{
+		bool first = true;
+		for (int j = 0; j < i && first; j++)
+			first = m_mark_log[j].at != m_mark_log[i].at;
+		if (first && *m_mark_log[i].at != m_mark_log[i].was)
+			return;
+	}
+	m_c.icount -= (m_c.icount - 1) / round * round;
+}
+
 void tms320c3x_device::check_irqs()
 {
 	uint32_t validints = C3X_I(&m_c, C3X_IF) & C3X_I(&m_c, C3X_IE) & 0x0fffu;
@@ -116,6 +149,8 @@ void tms320c3x_device::check_irqs()
 void tms320c3x_device::host_run(int cycles)
 {
 	m_c.icount = cycles;
+	m_mark_pc = NO_MARK;        // whatever ran in between may have changed something
+	m_mark_left = 0;
 	check_irqs();
 	if (m_c.idling)
 	{
@@ -135,6 +170,10 @@ void tms320c3x_device::host_run(int cycles)
 		}
 		check_irqs();
 		uint32_t pc = m_c.pc & 0x00FFFFFFu;
+		if (pc == m_mark_pc)
+			skip_wait();
+		else if (--m_mark_left < 0)
+			mark(pc);
 		// a direct-mapped cache in front of the lifted code's binary search:
 		// the game's wait loop alone enters about 200,000 blocks a frame
 		block_slot &slot = m_blocks[pc & (BLOCK_SLOTS - 1)];

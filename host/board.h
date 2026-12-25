@@ -96,6 +96,7 @@ public:
 
 	// c3x_bus
 	uint32_t read(offs_t addr) override;
+	bool steady(offs_t a) const override;
 	void write(offs_t addr, uint32_t data) override;
 
 	tms320c3x_device &cpu() { return *m_cpu; }

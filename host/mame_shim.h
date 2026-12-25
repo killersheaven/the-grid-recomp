@@ -46,6 +46,8 @@ struct c3x_bus
 	virtual uint32_t read(offs_t addr) = 0;
 	virtual void write(offs_t addr, uint32_t data) = 0;
 	virtual uint32_t fetch(offs_t addr) { return read(addr); }
+	// true: until this run ends, reading it changes nothing and gives the same again
+	virtual bool steady(offs_t addr) const { (void)addr; return false; }
 	virtual void iack(offs_t addr) { (void)addr; }
 	virtual void xf(int which, int state) { (void)which; (void)state; }
 };

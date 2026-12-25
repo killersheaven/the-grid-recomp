@@ -134,6 +134,9 @@ board::board()
 	m_ram0.assign(0x40000, 0);
 	m_ram1.assign(0x40000, 0);
 	m_iram.assign(0x200, 0);
+#ifdef ZEUS2_LIFTED_CPU
+	m_cpu->host_memory(m_ram0.data(), m_ram1.data(), m_iram.data());
+#endif
 	m_zpram.assign(0x20000, 0xffffffff);     // NVRAM DEFAULT_ALL_1
 	m_timekeeper.assign(0x8000, 0);
 	m_pic.configure(474, 2000, 99);   // set_upper(474), set_yearoffs(99), GAME year 2000
@@ -487,6 +490,13 @@ uint32_t board::timekeeper_r(offs_t off)
 }
 
 // ---------------------------------------------------------------- bus
+
+// now() stands still within a run, and with it the line counter and the timers
+bool board::steady(offs_t a) const
+{
+	return (a >= 0x880000 && a < 0x880080 && own_zeus()) || (a >= 0x808000 && a < 0x808080)
+		|| (a >= 0x990000 && a <= 0x990003 && !log_io);
+}
 
 uint32_t board::read(offs_t a)
 {
