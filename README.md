@@ -68,7 +68,7 @@ Use the same folder for `--nvram` and `--out` to keep settings, scores and PINs.
 - On a touch screen, Options > Touch layout moves and resizes the on-screen buttons (0.6 to 2 times) and sets how clear they are. Drag a button to move it, tap it to resize it. The move stick can go on the right side; the left side aims then.
 - Up and down aim does nothing until free look is on, as on the cabinet: enter `373#` at the character select.
 - `--controls <file>` changes keys, buttons, sensitivity, dead zone and `invert_y`; the format is described in `host/controls.cpp`.
-- `--volume <0-100>`, `--fast <frames>` (skip through the boot), `--script <file>` (scripted input for tests).
+- `--volume <0-200>`, `--fast <frames>` (skip through the boot), `--script <file>` (scripted input for tests).
 - `--scale <1-8>`: finer 3D (text stays on the 512x400 grid). The window opens at the largest whole multiple of 512x400 that fits the screen (3x on a 2560x1600 laptop), in real pixels: pick that `--scale` to see it 1:1. Other sizes are smoothed, whole multiples are not. `--no-tween`: turn off the in-between pictures the window shows between the game's 57.1 frames a second (about 114 pictures a second with them).
 
 ## Tools

@@ -29,7 +29,7 @@
 //   --snap-from <n>   no snapshots before this frame
 //   --window          play in a window: keyboard, mouse and a gamepad (see README.md)
 //   --controls <file> key and pad bindings and sensitivity
-//   --volume <0-100>  live sound volume with --window and --sound (default 100; 0 is silent)
+//   --volume <0-200>  live sound volume with --window and --sound (default 100; 0 is silent)
 //   --settings <file> the options menu's settings (default with --window: <out>/settings.ini).
 //                     They go over --controls; options given here go over them
 //   --default-pacing original|smooth  frame pacing until the player picks one (default smooth)
@@ -208,7 +208,7 @@ int host_main(int argc, char **argv)
 		else if (a == "--snap-from") snap_from = std::stoi(next());
 		else if (a == "--controls") bindings = next();
 		else if (a == "--script") script = next();
-		else if (a == "--volume") { set.volume = std::clamp(std::stoi(next()), 0, 100); volume_given = true; }
+		else if (a == "--volume") { set.volume = std::clamp(std::stoi(next()), 0, settings::VOLUME_MAX); volume_given = true; }
 		else if (a == "--background") background = true;
 		else if (a == "--wav") wav = next();
 		else if (a == "--raise-volume") raise_volume = true;

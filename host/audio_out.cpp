@@ -154,6 +154,17 @@ void audio_out::collect() { }
 
 static constexpr size_t FADE = 64;          // samples, 2 ms
 
+// Volumes over 100: loud peaks are rounded off instead of cut. Under 80% of full
+// scale nothing changes.
+static float round_off(float v)
+{
+	constexpr float KNEE = 0.8f * 32767, ROOM = 0.2f * 32767;
+	const float a = std::abs(v);
+	return a <= KNEE ? v : std::copysign(KNEE + ROOM * std::tanh((a - KNEE) / ROOM), v);
+}
+
+static float level_of(float v, float volume) { return volume > 1 ? round_off(v * volume) : v * volume; }
+
 void audio_out::push(const std::vector<int16_t> &in)
 {
 	if (!m_rate || in.empty())
@@ -184,7 +195,7 @@ void audio_out::push(const std::vector<int16_t> &in)
 		std::vector<int16_t> quiet(size_t(TARGET * m_rate) * 2, 0);
 		for (size_t i = 0; i < FADE; i++)
 			for (int c = 0; c < 2; c++)
-				quiet[i * 2 + c] = int16_t(m_last[c] * m_volume * (1 - float(i + 1) / FADE));
+				quiet[i * 2 + c] = int16_t(level_of(m_last[c], m_volume) * (1 - float(i + 1) / FADE));
 		send(std::move(quiet));
 	}
 	if (queued() > 0.25)
@@ -212,7 +223,7 @@ void audio_out::push(const std::vector<int16_t> &in)
 		for (int c = 0; c < 2; c++)
 		{
 			float a = i ? in[(i - 1) * 2 + c] : m_last[c], b = in[i * 2 + c];
-			int16_t v = int16_t(std::lround((a + (b - a) * t) * level));
+			int16_t v = int16_t(std::lround(level_of(a + (b - a) * t, level)));
 			m_stat.peak = std::max(m_stat.peak, std::abs(int(v)));
 			m_stat.square += double(v) * v;
 			out.push_back(v);

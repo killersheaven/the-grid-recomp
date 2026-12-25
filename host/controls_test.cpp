@@ -161,6 +161,10 @@ int main(int argc, char **argv)
 		for (int i = 0; i < 60; i++) m.frame(now += 0.02);
 		CHECK(s.volume < 60 && s.volume > 0);
 		c.pad.buttons = 0; m.frame(now += 0.02);
+		c.pad.buttons = PAD_RIGHT;                      // up past the arcade's own level, and no further
+		for (int i = 0; i < 400; i++) m.frame(now += 0.02);
+		CHECK(s.volume == settings::VOLUME_MAX && settings().live_volume() == 1.0f);
+		c.pad.buttons = 0; m.frame(now += 0.02); shot("menu_volume.ppm");
 		int volume = s.volume;
 		key(40); key(39); CHECK(c.fingers.mode == touch::ON); key(37);
 		key(40); CHECK(key(13) && c.fingers.editing());     // the touch layout editor

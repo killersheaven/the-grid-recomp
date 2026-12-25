@@ -17,6 +17,7 @@ struct settings
 	int aspect = 0;             // frontend::aspect
 	bool fullscreen = false;
 	bool smooth = true;         // a picture between each two of the game's (PLAN.md 3b)
+	static constexpr int VOLUME_MAX = 200;      // over 100 is louder than the cabinet's own sound
 	int volume = 100;
 	bool sound_enabled = true;
 	float live_volume() const { return sound_enabled ? volume / 100.0f : 0.0f; }

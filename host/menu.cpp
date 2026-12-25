@@ -144,7 +144,7 @@ bool settings::load(const std::string &path, controls &ctl)
 		bool num = !v.empty() && !*end, ok = true;
 		if (k == "scale" && num) scale = int(std::clamp(i, 1L, 4L));
 		else if (k == "sound_enabled" && num) sound_enabled = i != 0;
-		else if (k == "volume" && num) volume = int(std::clamp(i, 0L, 100L));
+		else if (k == "volume" && num) volume = int(std::clamp(i, 0L, long(VOLUME_MAX)));
 		else if (k == "game_text" && (v == "sharp" || v == "original")) game_text = v == "sharp";
 		else if (k == "lighting" && num) lighting = i != 0;
 		else if (k == "volume_saved" && num) volume_raised = i != 0;
@@ -324,7 +324,8 @@ void menu::go(page p, int at)
 			[&s](int) { s.smooth = !s.smooth; }, nullptr, "THE GAME'S SPEED IS THE SAME. SMOOTH WANTS A 120 HZ SCREEN." });
 		add({ "SOUND", [&s, on_off] { return on_off(s.sound_enabled); }, [&s](int) { s.sound_enabled = !s.sound_enabled; }, nullptr,
 			"MUTE OR RESTORE AUDIO WITHOUT CHANGING THE VOLUME." });
-		add({ "VOLUME", [&s] { return number("%.0f", s.volume); }, [&s](int d) { s.volume = std::clamp((s.volume + d * 5) / 5 * 5, 0, 100); }, nullptr });
+		add({ "VOLUME", [&s] { return number("%.0f", s.volume); }, [&s](int d) { s.volume = std::clamp((s.volume + d * 5) / 5 * 5, 0, settings::VOLUME_MAX); }, nullptr,
+			"100 IS THE ARCADE SOUND. HIGHER IS LOUDER" });
 		if (frontend::has_touch)
 			add({ "TOUCH CONTROLS", [&c] { return std::string(c.fingers.mode == touch::AUTO ? "AUTO" : c.fingers.mode == touch::ON ? "ALWAYS" : "OFF"); },
 				[&c](int d) { c.fingers.mode = (c.fingers.mode + d + 3) % 3; }, nullptr, "AUTO: HIDDEN WHILE A GAMEPAD IS USED. TOUCH THE SCREEN TO BRING THEM BACK." });
