@@ -180,6 +180,15 @@ bool board::save_nvram(const std::string &dir)
 	return bool(a) && bool(b) && bool(c);
 }
 
+int board::operator_volume(bool settled) const
+{
+	// byte 1 the volume, 28 the sum of 0-26 (low byte)
+	int sum = 0;
+	for (int i = 0; i < 0x27; i++)
+		sum += m_timekeeper[i];
+	return !settled || (m_timekeeper[2] == 15 && m_timekeeper[0x28] == (sum & 0xff)) ? m_timekeeper[1] : -1;
+}
+
 void board::reset()
 {
 	// midzeus_state::machine_reset: RAM gets the first 1 MB of maindata and the

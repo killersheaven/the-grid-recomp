@@ -167,6 +167,10 @@ int main(int argc, char **argv)
 		c.point(0.5f, 0.2f, true); CHECK(key(40) && c.fingers.editing() && s.scale == 4);   // a tap there isn't one on the rows
 		c.fingers.edit(false); c.point(0.5f, 0.2f, true); m.frame(now += 0.02); CHECK(s.scale == 4 && c.grab);  // nor the one that ends it
 		key(13); CHECK(c.fingers.editing()); CHECK(key(27) && !c.fingers.editing() && c.grab);   // Esc or a pad's B ends it too
+		tap(PAD_DOWN); tap(PAD_A); shot("menu_dips.ppm");  // DIP switches
+		tap(PAD_DOWN); tap(PAD_RIGHT); CHECK(s.dips == 0xfeff); tap(PAD_DOWN); tap(PAD_RIGHT); CHECK(s.dips == 0xfefe);
+		tap(PAD_DOWN); tap(PAD_LEFT); CHECK(s.dips == 0xfec0); tap(PAD_RIGHT); CHECK(s.dips == 0xfefe); tap(PAD_RIGHT); CHECK(s.dips == 0xfef8);
+		CHECK(tap(PAD_B));
 		tap(PAD_DOWN); tap(PAD_A);                      // sticks
 		c.pad.lx = 0.5f; c.pad.ly = 1; m.frame(now += 0.02); shot("menu_sticks.ppm"); c.pad.lx = c.pad.ly = 0;
 		tap(PAD_A); CHECK(!c.arcade_stick);
@@ -215,6 +219,7 @@ int main(int argc, char **argv)
 		}
 		CHECK(!s2.sound_enabled && s2.live_volume() == 0.0f);
 		CHECK(s2.game_text == s.game_text);
+		CHECK(s2.dips == 0xfef8 && s2.volume_raised == s.volume_raised);
 		CHECK(!settings().lighting && s2.lighting == s.lighting);
 		{
 			settings lit = s, back;
@@ -232,7 +237,7 @@ int main(int argc, char **argv)
 		c.pad = {};
 		m.open();
 		key(38); key(38); key(13);                      // up from the top: quit, then reset everything
-		CHECK(s.scale == 1 && s.sound_enabled && s.volume == 100 && c.save() == controls().save());
+		CHECK(s.dips == 0xffff && s.scale == 1 && s.sound_enabled && s.volume == 100 && c.save() == controls().save());
 		key(40); CHECK(!key(13) && m.quit);
 		// the front menu, with keys, a gamepad and a pointer
 		m.open(true);

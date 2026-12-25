@@ -21,6 +21,8 @@ struct settings
 	bool sound_enabled = true;
 	float live_volume() const { return sound_enabled ? volume / 100.0f : 0.0f; }
 	bool game_text = true;      // the game's letters drawn again, sharp (runtime/grid_text.h)
+	uint16_t dips = 0xffff;     // the board's DIP switches, a 0 is a switch turned on
+	bool volume_raised = false; // the arcade game's own volume was raised once from the factory's 40
 	bool lighting = false;      // 3D models lit as the cabinet does, still being checked (zeus2_video.h)
 
 	// reads and writes `ctl` too. A line it can't read is skipped, with a note in the log.
@@ -42,10 +44,11 @@ public:
 	bool frame(double now);     // once per picture: takes the input; false when it closes
 	void draw(bitmap_rgb32 &pic, const bitmap_rgb32 &behind);
 	bool quit = false;          // "quit" was chosen
+	bool test_wanted = false;   // the arcade game's own test menu was chosen; the host takes it
 	bool clicked = false;       // closed with the mouse, so it can go on aiming
 
 private:
-	enum page { FRONT, MAIN, STICKS, KEYS, PAD, CARD, CREDITS, PAGES };
+	enum page { FRONT, MAIN, DIPS, STICKS, KEYS, PAD, CARD, CREDITS, PAGES };
 	struct row
 	{
 		std::string label;

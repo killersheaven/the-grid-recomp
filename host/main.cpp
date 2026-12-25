@@ -47,11 +47,16 @@
 //   --sound <dir>     run the sound board with the player's the_grid.u2/.u3/.u4
 //   --no-sound        leave the sound board out again (after --sound; for the app's options.txt)
 //   --wav <file>      with --sound: record the sound to a WAV file (nothing is played)
+//   --raise-volume    set the game's own volume from the factory's 40 to 90 (the window does it once by itself)
+//   --dips-at <frame>,<hex>  change the DIP switches while it runs
 //   --log-sound       log the words passed between the game and the sound board
 
 #include "board.h"
 #include "controls.h"
 #include "audio_out.h"
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 #include "frontend.h"
 #include "menu.h"
 #include "title_text.h"
@@ -105,6 +110,15 @@ void write_wav(const std::string &path, const std::vector<int16_t> &s, int rate)
 
 }
 
+// the log, and on Android the system log too, where adb can read it
+static void sound_note(const std::string &s)
+{
+	fprintf(stderr, "%s\n", s.c_str());
+#ifdef __ANDROID__
+	__android_log_print(ANDROID_LOG_INFO, "GridSound", "%s", s.c_str());
+#endif
+}
+
 int host_main(int argc, char **argv)
 {
 	if (argc < 2)
@@ -115,7 +129,9 @@ int host_main(int argc, char **argv)
 	std::string images = argv[1], nvram, out, sound, wav, bindings, script;
 	std::string settings_file;
 	settings set;
-	bool splash = true, front = true, scale_given = false, volume_given = false;
+	bool splash = true, front = true, scale_given = false, volume_given = false, dips_given = false, raise_volume = false;
+	int dips_at = -1;
+	unsigned dips_to = 0xffff;
 	bool background = false;
 	int snap_from = 0, fast = 0;
 	std::string zcap;
@@ -141,7 +157,7 @@ int host_main(int argc, char **argv)
 		else if (a == "--out") out = next();
 		else if (a == "--frames") frames = std::stoi(next());
 		else if (a == "--snap") snap = std::stoi(next());
-		else if (a == "--dips") b.in.dips = uint16_t(std::stoul(next(), nullptr, 16));
+		else if (a == "--dips") { b.in.dips = uint16_t(std::stoul(next(), nullptr, 16)); dips_given = true; }
 		else if (a == "--window") window = true;
 		else if (a == "--no-sound") sound.clear();
 		else if (a == "--log-io") b.log_io = true;
@@ -156,6 +172,8 @@ int host_main(int argc, char **argv)
 		else if (a == "--volume") { set.volume = std::clamp(std::stoi(next()), 0, 100); volume_given = true; }
 		else if (a == "--background") background = true;
 		else if (a == "--wav") wav = next();
+		else if (a == "--raise-volume") raise_volume = true;
+		else if (a == "--dips-at") { if (sscanf(next().c_str(), "%d,%x", &dips_at, &dips_to) != 2) dips_at = -1; }
 		else if (a == "--log-sound") b.dcs.log_io = true;
 		else if (a == "--peek") peeks.push_back(next());
 		else if (a == "--rescale-at") sscanf(next().c_str(), "%d,%d", &rescale_at, &rescale_to);
@@ -246,7 +264,37 @@ int host_main(int argc, char **argv)
 		if (!b.dcs.keep_live)
 			fprintf(stderr, "no sound device; playing without sound\n");
 	}
+	if (b.dcs.keep_live)
+		sound_note("sound device: " + audio.device());
 	b.dcs.keep_samples = !wav.empty();
+	if (window && !dips_given)
+		b.in.dips = set.dips;
+	// loud enough for speakers, once; after that the game's own setting is the player's
+	if (window && !set.volume_raised)
+		raise_volume = true;
+	// It holds the cabinet's own Volume Up button, so the game does the rest itself.
+	int settled = 0, raising = 0;
+	auto raise = [&](int frame) {
+		if (!raise_volume)
+			return;
+		int now = b.operator_volume(!raising);
+		settled = now >= 0 ? settled + 1 : 0;
+		if (frame < fast + 100 || settled < 120 || (!raising && now != 40))
+			return;
+		if (now < 90 && raising++ < 3600)
+		{
+			if (raising % 120 < 110)            // let go now and then: held since before the game was up, it is ignored
+				ctl.press_for(controls::VOLUP, 2);
+			return;
+		}
+		raise_volume = false;
+		sound_note("arcade volume raised from the factory's 40 to " + std::to_string(now));
+		if (!window || now < 90)
+			return;
+		set.volume_raised = true;
+		if (!settings_file.empty())
+			set.save(settings_file, ctl);
+	};
 	b.reset();
 	if (frames < 0)
 		frames = window ? INT32_MAX : 600;
@@ -304,6 +352,8 @@ int host_main(int argc, char **argv)
 		if (window)
 			frontend::set_view(frontend::aspect(set.aspect), set.fullscreen);
 		audio.set_volume(set.live_volume());
+		if (window && !dips_given)
+			b.in.dips = set.dips;
 		if (!b.our_video())
 			return;
 		b.our_video()->set_lighting(lighting || (window && set.lighting));
@@ -363,6 +413,7 @@ int host_main(int argc, char **argv)
 	auto t0 = std::chrono::steady_clock::now();
 	bitmap_rgb32 bmp;
 	int f = 0, late = 0;
+	bool open_test = options.test_wanted;       // from the menu before the game: once it is up
 	auto last = t0;
 	double slowest = 0, last_sound = 0;
 	for (; f < frames && !leaving; f++)
@@ -384,6 +435,7 @@ int host_main(int argc, char **argv)
 			if (!run_menu(false, bmp))
 				break;
 			ctl.frame(b.in);                    // nothing held from before the menu
+			open_test |= options.test_wanted;
 			tween_pause = 0;
 			if (tweening)
 				b.our_video()->set_auto_tween(true);
@@ -391,6 +443,14 @@ int host_main(int argc, char **argv)
 			t0 += away;                         // the game's clock stood still
 			last += away;
 		}
+		if (open_test && f >= fast + 100)
+		{
+			ctl.press_for(controls::TEST, 8);
+			open_test = false;
+		}
+		if (f == dips_at)
+			b.in.dips = uint16_t(dips_to);
+		raise(f);
 		if (f == rescale_at)
 		{
 			set.scale = std::clamp(rescale_to, 1, 8);
@@ -495,6 +555,8 @@ int host_main(int argc, char **argv)
 				audio.push(b.dcs.live);
 			ms_sound = ms_since(t_sound);
 			b.dcs.live.clear();
+			if (b.dcs.keep_live && f > fast && (f - fast) % 570 == 0)      // every 10 s
+				sound_note(audio.report() + ", master volume " + std::to_string(b.dcs.master_volume));
 			// pace to the board's frame rate; after a stall, carry on from here
 			auto now = std::chrono::steady_clock::now();
 			auto want = t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(b.now()));

@@ -25,7 +25,7 @@ The builder validates all 13 files by size and CRC. Supply your own v1.2 folder 
 
 ## Known issues
 
-**Android sound is broken on the Retroid Pocket Nova.** You may hear quiet, glitchy or distorted audio. Use **Options > Sound** to mute or restore playback without changing **Volume**. Sound defaults to on. The switch remembers your choice across sessions. Some textures and effects also render incorrectly. Please include the device, operating system, build revision and relevant log lines in reports. Leave out game files and saves.
+**Android sound was quiet and glitchy on the Retroid Pocket Nova.** This version is louder and no longer breaks up when the game runs slow; it has not been checked on the device yet. The game's own volume leaves the factory at 40 of 100, meant for a cabinet's amplifier, so the first start sets it to 90 once; after that it is yours to change under **Options > DIP Switches > Arcade Test Menu > Volume Adjustment**. Use **Options > Sound** to mute or restore playback without changing **Volume**. Sound defaults to on. The switch remembers your choice across sessions. Some textures and effects also render incorrectly. Please include the device, operating system, build revision and relevant log lines in reports. Leave out game files and saves.
 
 ## Building it from your own ROMs
 

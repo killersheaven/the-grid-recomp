@@ -109,7 +109,7 @@ void nudge(float &v, int dir, float step, float lo, float hi)
 	v = std::clamp(std::round((v + dir * step) / step) * step, lo, hi);
 }
 
-const char *const TITLES[] = { "", "OPTIONS", "STICKS AND MOUSE", "KEYBOARD AND MOUSE BUTTONS", "GAMEPAD BUTTONS", "CONTROLS", "CREDITS" };
+const char *const TITLES[] = { "", "OPTIONS", "DIP SWITCHES", "STICKS AND MOUSE", "KEYBOARD AND MOUSE BUTTONS", "GAMEPAD BUTTONS", "CONTROLS", "CREDITS" };
 const char *const ACTIONS[controls::COUNT] = { "", "MOVE FORWARD", "MOVE BACK", "MOVE LEFT", "MOVE RIGHT", "HALF STICK",
 	"FIRE (TRIGGER)", "JUMP (THUMB)", "SUPERMOVE", "START", "COIN", "KEYPAD 0", "KEYPAD 1", "KEYPAD 2", "KEYPAD 3", "KEYPAD 4",
 	"KEYPAD 5", "KEYPAD 6", "KEYPAD 7", "KEYPAD 8", "KEYPAD 9", "KEYPAD *", "KEYPAD #", "TEST SWITCH", "SERVICE", "CABINET VOLUME UP",
@@ -147,6 +147,8 @@ bool settings::load(const std::string &path, controls &ctl)
 		else if (k == "volume" && num) volume = int(std::clamp(i, 0L, 100L));
 		else if (k == "game_text" && (v == "sharp" || v == "original")) game_text = v == "sharp";
 		else if (k == "lighting" && num) lighting = i != 0;
+		else if (k == "volume_raised" && num) volume_raised = i != 0;
+		else if (k == "dips" && v.size() == 4 && v.find_first_not_of("0123456789abcdef") == std::string::npos) dips = uint16_t(strtoul(v.c_str(), nullptr, 16));
 		else if (k == "title_text") { /* Legacy setting is obsolete; the earned credit stays enabled. */ }
 		else if (k == "fullscreen" && num) fullscreen = i != 0;
 		else if (k == "aspect" && (v == "4:3" || v == "stretch" || v == "square"))
@@ -159,6 +161,13 @@ bool settings::load(const std::string &path, controls &ctl)
 	return true;
 }
 
+static std::string hex4(unsigned v)
+{
+	char s[8];
+	snprintf(s, sizeof s, "%04x", v & 0xffff);
+	return s;
+}
+
 bool settings::save(const std::string &path, const controls &ctl) const
 {
 	std::string part = path + ".new";
@@ -168,6 +177,7 @@ bool settings::save(const std::string &path, const controls &ctl) const
 			"# aspect: 4:3, stretch or square; pacing: original or smooth; key and pad names as in host/controls.cpp\n"
 			"scale = " << scale << "\naspect = " << (aspect == frontend::ASPECT_43 ? "4:3" : aspect == frontend::ASPECT_STRETCH ? "stretch" : "square")
 			<< "\nfullscreen = " << int(fullscreen) << "\npacing = " << (smooth ? "smooth" : "original") << "\nvolume = " << volume << "\nsound_enabled = " << int(sound_enabled)
+			<< "\ndips = " << hex4(dips) << "\nvolume_raised = " << int(volume_raised)
 			<< "\nlighting = " << int(lighting)
 			<< "\ngame_text = " << (game_text ? "sharp" : "original")
 			<< "\n"
@@ -217,7 +227,7 @@ void menu::open(bool front)
 {
 	m_open = true;
 	m_front = front;
-	quit = clicked = false;
+	quit = clicked = test_wanted = false;
 	m_ctl.menu_wanted = false;
 	m_ctl.overlay = false;
 	m_ctl.release_all();
@@ -247,6 +257,21 @@ void menu::place(int i, int &y, int &h) const
 	int n = int(m_rows.size());
 	h = m_page == FRONT ? 60 : 50;
 	y = m_page == FRONT ? 500 + i * 64 : m_page == CARD || m_page == CREDITS ? H - 84 - (n - i) * 50 : 136 + (i - m_first) * 52;
+}
+
+// switches 2 to 6, as the manual names them
+static constexpr struct { uint16_t bits; const char *name; } COINAGE[] = {
+	{ 0x3e, "USA 1" }, { 0x38, "USA 2" }, { 0x3c, "USA 10" }, { 0x3a, "USA 14" }, { 0x36, "USA DC1" }, { 0x30, "USA DC2" }, { 0x32, "USA DC4" }, { 0x34, "USA DC5" },
+	{ 0x2e, "FRENCH ECA1" }, { 0x2c, "FRENCH ECA2" }, { 0x2a, "FRENCH ECA3" }, { 0x28, "FRENCH ECA4" }, { 0x26, "FRENCH ECA5" }, { 0x24, "FRENCH ECA6" }, { 0x22, "FRENCH ECA7" }, { 0x20, "FRENCH ECA8" },
+	{ 0x1e, "GERMAN 1" }, { 0x1c, "GERMAN 2" }, { 0x1a, "GERMAN 3" }, { 0x18, "GERMAN 4" }, { 0x16, "GERMAN 5" }, { 0x14, "GERMAN ECA1" }, { 0x12, "GERMAN ECA2" }, { 0x10, "GERMAN ECA3" },
+	{ 0x0e, "UK 1 ECA" }, { 0x0c, "UK 2 ECA" }, { 0x0a, "UK 3 ECA" }, { 0x08, "UK 4" }, { 0x06, "UK 5" }, { 0x04, "UK 6 ECA" }, { 0x02, "UK 7 ECA" }, { 0x00, "FREE PLAY" } };
+
+static std::string coinage(uint16_t dips)
+{
+	for (auto &c : COINAGE)
+		if (c.bits == (dips & 0x3e))
+			return c.name;
+	return "?";
 }
 
 void menu::go(page p, int at)
@@ -304,14 +329,30 @@ void menu::go(page p, int at)
 				[&c](int d) { c.fingers.mode = (c.fingers.mode + d + 3) % 3; }, nullptr, "AUTO: HIDDEN WHILE A GAMEPAD IS USED. TOUCH THE SCREEN TO BRING THEM BACK." });
 		if (frontend::has_touch)
 			add({ "TOUCH LAYOUT", nullptr, nullptr, [this] { m_ctl.fingers.edit(true); m_editing = true; }, "MOVE AND RESIZE THE ON-SCREEN BUTTONS, AND SET HOW CLEAR THEY ARE." });
+		page_row("DIP SWITCHES", DIPS, "THE ARCADE GAME'S OWN SETTINGS: VOLUME, COINS, DIFFICULTY AND MORE.");
 		page_row("STICKS AND MOUSE", STICKS, "DEAD ZONE, CURVE, SPEED AND THE 49-WAY STICK.");
 		page_row("GAMEPAD BUTTONS", PAD, "");
 		page_row("KEYBOARD AND MOUSE BUTTONS", KEYS, "");
 		add({ "GAME LETTERS", [&s] { return std::string(s.game_text ? "REDRAWN, SHARP" : "ORIGINAL"); },
 			[&s](int) { s.game_text = !s.game_text; }, nullptr, "ORIGINAL: THE GAME'S OWN LETTERS, UNCHANGED." });
-		add({ "RESET EVERYTHING", nullptr, nullptr, [this] { m_set = m_standard; m_ctl.reset_settings(); }, "ALL OPTIONS, STICKS AND BUTTONS BACK TO THE DEFAULTS." });
+		add({ "RESET EVERYTHING", nullptr, nullptr, [this] { bool raised = m_set.volume_raised; m_set = m_standard; m_set.volume_raised = raised; m_ctl.reset_settings(); }, "ALL OPTIONS, STICKS AND BUTTONS BACK TO THE DEFAULTS." });
 		if (!m_front)
 			add({ "QUIT", nullptr, nullptr, [this] { quit = true; m_open = false; } });
+	}
+	else if (p == DIPS)
+	{
+		// the test switch behind the coin door, and DS1 on the board (MAME's list, from the manual)
+		add({ "ARCADE TEST MENU", nullptr, nullptr, [this] { test_wanted = true; m_open = false; },
+			"STICK: CHOOSE. TRIGGER: OPEN. THE LOUDNESS IS UNDER VOLUME ADJUSTMENT." });
+		add({ "BLOOD", [&s, on_off] { return on_off(s.dips & 0x0100); }, [&s](int) { s.dips ^= 0x0100; }, nullptr, "SWITCH 9 ON THE BOARD." });
+		add({ "COINS SET BY", [&s] { return std::string(s.dips & 1 ? "THE SWITCHES HERE" : "THE ARCADE TEST MENU"); }, [&s](int) { s.dips ^= 1; }, nullptr, "SWITCH 1 ON THE BOARD." });
+		add({ "COINS AND CREDITS", [&s] { return coinage(s.dips); }, [&s](int d) {
+			int at = 0, n = int(std::size(COINAGE));
+			while (at < n - 1 && COINAGE[at].bits != (s.dips & 0x3e))
+				at++;
+			s.dips = uint16_t((s.dips & ~0x3e) | COINAGE[(at + d + n) % n].bits);
+		}, nullptr, "SWITCHES 2 TO 6. ONLY WHEN COINS ARE SET BY THE SWITCHES." });
+		add({ "BACK", nullptr, nullptr, [this] { back(); } });
 	}
 	else if (p == STICKS)
 	{

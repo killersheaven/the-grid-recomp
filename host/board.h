@@ -77,6 +77,10 @@ public:
 
 	bool load(const std::string &image_dir, const std::string &nvram_dir);
 	bool save_nvram(const std::string &dir);
+	// The operator's volume in the battery RAM (test menu, Volume Adjustment, 0-100;
+	// the factory's is 40), or -1 while the settings aren't filled in yet.
+	// The game writes their checksum some time after a change: settled false skips that.
+	int operator_volume(bool settled = true) const;
 	void reset();
 
 	// run until the next frame boundary; false on a CPU fault

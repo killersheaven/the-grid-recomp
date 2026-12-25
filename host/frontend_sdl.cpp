@@ -524,7 +524,14 @@ bool make_window(bool background)
 	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0)
 		return false;
 	// the game still runs without sound or a pad
+#ifdef __ANDROID__
+	// SDL 2.30's AAudio output gives each write 1 ms and drops what didn't fit;
+	// AudioTrack waits until all of it is taken
+	SDL_SetHint(SDL_HINT_AUDIODRIVER, "android");
 	if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0)
+		SDL_SetHint(SDL_HINT_AUDIODRIVER, nullptr);
+#endif
+	if (!SDL_WasInit(SDL_INIT_AUDIO) && SDL_InitSubSystem(SDL_INIT_AUDIO) != 0)
 		fprintf(stderr, "SDL sound: %s\n", SDL_GetError());
 	if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0)
 		fprintf(stderr, "SDL gamepads: %s\n", SDL_GetError());
