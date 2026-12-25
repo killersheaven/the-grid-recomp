@@ -678,9 +678,10 @@ void zeus2_video::light(vertex *v, const uint32_t *d) const
 	if (s.ucode == 0x0b3)           // brightness stored in the quad
 	{
 		const uint32_t l[4] = { d[10] & 0x1ff, (d[10] >> 16) & 0x1ff, d[11] & 0x1ff, (d[11] >> 16) & 0x1ff };
-		// the distance fade of command 1C isn't applied: its formula isn't known (ZEUS2-MICROCODE.md 74)
+		// scene brightness and distance fade, command 1C: (limit - z) * rate, which goes above 1
+		// (ZEUS2-MICROCODE.md 104)
 		for (int i = 0; i < 4; i++)
-			v[i].l = float(l[i]);
+			v[i].l = float(l[i]) * std::max((s.light[1] - v[i].z) * s.light[2], 0.0f);
 	}
 	else if (s.ucode == 0x037)      // a normal for each corner, 256 = 1, and the material's light table
 	{
