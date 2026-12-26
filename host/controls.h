@@ -72,6 +72,7 @@ public:
 	std::string bound(action a, bool gamepad) const;    // "w, up", or empty
 	void bind(action a, bool gamepad, int code);        // the only one for a; code < 0: none
 	static const char *name(action a);
+	static uint16_t keypad_bit(int key);                // 0-9, 10 for *, 11 for #
 
 	// the keypad overlay: opened by holding Back
 	bool overlay = false;

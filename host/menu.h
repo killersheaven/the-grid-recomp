@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "codes.h"
 #include "controls.h"
 #include "mame_video_shim.h"
 
@@ -34,8 +35,12 @@ struct settings
 	bool volume_tried = false;  // an older version wrote that it was, maybe without the save
 	int blood = 1;              // the arcade game's own Blood Level: 0 none, 1 default, 2 max
 	bool free_play = false;     // and its Free Play; both live in the board's battery RAM
-	bool arcade_wanted = false; // these two still have to go there: it wasn't set up yet
+	int difficulty = 3;         // and its Game Difficulty, 1 very easy to 5 very hard
+	bool arcade_wanted = false; // these still have to go there: it wasn't set up yet
 	int blood_shown() const { return dips & 0x0100 ? blood : 0; }       // the DIP switch wins
+	int solo_clock = 0;         // the match clock in solo games: 0 the arcade's, 1 slower, 2 about real seconds
+	int clock_frames() const { return solo_clock == 1 ? 46 : solo_clock == 2 ? 57 : 34; }   // in one of its seconds
+	std::vector<int> codes;     // typed at the character select (codes.h)
 	bool lighting = false;      // 3D models lit as the cabinet does, still being checked (zeus2_video.h)
 
 	// reads and writes `ctl` too. A line it can't read is skipped, with a note in the log.
@@ -62,7 +67,7 @@ public:
 	bool clicked = false;       // closed with the mouse, so it can go on aiming
 
 private:
-	enum page { FRONT, MAIN, DIPS, STICKS, KEYS, PAD, CARD, CREDITS, RESET, PAGES };
+	enum page { FRONT, MAIN, DIPS, STICKS, KEYS, PAD, CARD, CREDITS, RESET, CODES, PAGES };
 	struct row
 	{
 		std::string label;
@@ -74,6 +79,7 @@ private:
 	};
 	void go(page p, int at = 0);
 	void back();
+	int m_full = -1;                            // the row that had no room for another code
 	void place(int i, int &y, int &h) const;    // where row i is
 	int shown() const;                          // rows that fit
 	void draw_front(bitmap_rgb32 &pic) const;

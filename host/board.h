@@ -25,6 +25,8 @@
 #include "dcs2.h"
 
 class tms320c3x_device;
+#include "codes.h"
+
 class zeus2_device;
 
 constexpr double CPU_CYCLES_PER_SEC = 60000000.0 / 2;   // 60 MHz, 2 clocks per cycle
@@ -84,11 +86,18 @@ public:
 	// Two of the settings under Game Adjustments in the arcade test menu, in battery RAM.
 	// The game checks a sum over all ten of them and goes back to the factory's when it is
 	// wrong, so both are written together, and only over a sum that is right.
-	enum adjustment { FREE_PLAY = 0x2b, BLOOD = 0x32 };     // 0 or 1; 0 none, 1 default, 2 max
+	enum adjustment { FREE_PLAY = 0x2b, DIFFICULTY = 0x2c, BLOOD = 0x32 };     // 0 or 1; 0 to 4; 0 none, 1 default, 2 max
 	int adjusted(adjustment which) const;                   // -1: not set up yet, or being written
 	bool adjust(adjustment which, int value);
 	// the blood level the running game took from there (and the DIP switch) when it started
 	void blood_now(int from, int to);
+	// Frames in one second of the solo match clock. The program sets 34 when a match starts
+	// (38EFB), takes any number from 30 to 60, and does the last five seconds in 55 itself.
+	// Call once per frame. With 34 this never writes anything.
+	static constexpr int CLOCK_ARCADE = 34;
+	void solo_clock(int frames);
+	// the keypad at the character select, read only
+	codes::entry code_entry() const;
 	// The game's start-up routine takes an argument: 1 runs the arcade board's system test
 	// (memory, ROM checksums, sound board) first, 0 goes straight on. The game itself always
 	// passes 1. False if this version's code isn't the one we know.
@@ -164,6 +173,7 @@ private:
 	std::unique_ptr<zeus2_device> m_video;
 	std::unique_ptr<zeus2_video> m_ours;
 
+	int m_clock = CLOCK_ARCADE;         // what solo_clock() last left there
 	std::vector<uint32_t> m_ram0, m_ram1, m_iram;
 	std::vector<uint32_t> m_maindata, m_bankeddata;
 	std::vector<uint32_t> m_zpram;

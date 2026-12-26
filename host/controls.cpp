@@ -412,6 +412,8 @@ void controls::stick_step(int &x, int &y)
 	y = std::clamp(int(std::lround(b * 3)), -3, 3);
 }
 
+uint16_t controls::keypad_bit(int key) { return KEYPAD[key]; }
+
 void controls::frame(inputs &in)
 {
 	std::array<bool, COUNT> on{};

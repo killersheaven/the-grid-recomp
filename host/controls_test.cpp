@@ -149,6 +149,18 @@ int main(int argc, char **argv)
 		tap(PAD_DOWN); CHECK(s.blood_shown() == 1); tap(PAD_RIGHT); CHECK(s.blood_shown() == 2); shot("menu_blood.ppm");
 		tap(PAD_RIGHT); CHECK(s.blood_shown() == 0); tap(PAD_LEFT); CHECK(s.blood_shown() == 2); tap(PAD_LEFT);
 		s.dips = 0xfeff; CHECK(s.blood_shown() == 0); tap(PAD_RIGHT); CHECK(s.blood_shown() == 1 && s.dips == 0xffff);
+		tap(PAD_DOWN); CHECK(s.difficulty == 3); tap(PAD_LEFT); CHECK(s.difficulty == 2); shot("menu_difficulty.ppm");
+		for (int i = 0; i < 5; i++) tap(PAD_RIGHT);
+		CHECK(s.difficulty == 5);
+		tap(PAD_DOWN); CHECK(s.solo_clock == 0 && s.clock_frames() == 34); tap(PAD_LEFT); CHECK(s.solo_clock == 0); tap(PAD_RIGHT); CHECK(s.clock_frames() == 46); shot("menu_clock.ppm");
+		tap(PAD_RIGHT); tap(PAD_RIGHT); CHECK(s.clock_frames() == 57);
+		tap(PAD_DOWN); CHECK(tap(PAD_A)); CHECK(s.codes.empty()); tap(PAD_RIGHT); CHECK(codes::typed(s.codes) == std::vector<int>{ 937 }); shot("menu_codes.ppm");
+		for (int i = 0; i < 2; i++) tap(PAD_UP);        // Back, All off
+		CHECK(tap(PAD_A) && s.codes.empty());
+		tap(PAD_UP); tap(PAD_RIGHT); tap(PAD_UP); tap(PAD_RIGHT);
+		CHECK(codes::typed(s.codes) == (std::vector<int>{ 774, 864, 847, 392, 226 }));
+		tap(PAD_UP); tap(PAD_RIGHT); CHECK(codes::typed(s.codes).size() == 5); shot("menu_codes_full.ppm");
+		CHECK(tap(PAD_B));
 		tap(PAD_DOWN); tap(PAD_RIGHT); CHECK(s.scale == 2);
 		for (int i = 0; i < 9; i++) tap(PAD_RIGHT);
 		CHECK(s.scale == 4);
@@ -229,6 +241,8 @@ int main(int argc, char **argv)
 		}
 		CHECK(!s2.sound_enabled && s2.live_volume() == 0.0f);
 		CHECK(s2.game_text == s.game_text);
+		CHECK(s2.difficulty == 5 && s2.solo_clock == 2 && s2.codes == s.codes && s2.codes.size() == 2);
+		CHECK(settings().clock_frames() == 34 && settings().codes.empty() && settings().difficulty == 3);
 		CHECK(s2.dips == 0xfef8 && s2.volume_raised == s.volume_raised);
 		CHECK(!settings().lighting && s2.lighting == s.lighting);
 		{
@@ -273,8 +287,8 @@ int main(int argc, char **argv)
 		m.open(true); CHECK(at(0.5f, 530 / 960.0f, false)); CHECK(!at(0.5f, 530 / 960.0f, true) && m.clicked && !m.quit);
 		at(0.5f, 530 / 960.0f, true); CHECK(!c.pointer.click);                  // no menu: the pointer is nobody's
 		m.open(true); CHECK(at(0.5f, 594 / 960.0f, true)); shot("menu_front_options.ppm");
-		CHECK(at(0.9f, 314 / 960.0f, true) && s.scale == 2);                    // right half of the value, then left
-		CHECK(at(0.3f, 314 / 960.0f, true) && s.scale == 1);
+		CHECK(at(0.9f, 470 / 960.0f, true) && s.scale == 2);                    // right half of the value, then left
+		CHECK(at(0.3f, 470 / 960.0f, true) && s.scale == 1);
 		CHECK(key(27)); key(40); CHECK(key(13)); shot("menu_controls.ppm");
 		key(13); shot("menu_controls_keys.ppm");                                // change keys, and back twice
 		for (int i = 0; i < 5; i++) key(40);
@@ -286,6 +300,55 @@ int main(int argc, char **argv)
 		c.reset_settings();
 		CHECK(draw_splash(pic, 1) && pic.w * 3 == pic.h * 4 && !draw_splash(pic, 3.1));
 		if (!dir.empty()) write_ppm(dir + "/splash.ppm", pic);
+	}
+	{
+		// the codes: a stand-in for the game's keypad reader (30B9E) and code screen (34B7D on)
+		using namespace codes;
+		struct game
+		{
+			entry e;
+			int before[2] = { -1, -1 }, buffer[3] = {}, busy = 0;
+			std::vector<int> got;
+			void frame(int key)
+			{
+				if (busy && !--busy) e.ready = true;
+				if (e.ready && key >= 0 && key != before[0] && key != before[1])
+				{
+					if (key < 10) { buffer[2] = buffer[1]; buffer[1] = buffer[0]; e.digit = buffer[0] = key; }
+					if (key == 11)
+					{
+						got.push_back(buffer[2] * 100 + buffer[1] * 10 + buffer[0]);
+						buffer[0] = buffer[1] = buffer[2] = e.digit = 0;
+						e.ready = false;
+						if (--e.left) busy = 22; else e.select = false;
+					}
+				}
+				before[1] = before[0]; before[0] = key;
+			}
+			void up() { e = { true, true, 5, 0 }; got.clear(); buffer[0] = buffer[1] = buffer[2] = 0; }
+		} g;
+		typist t;
+		std::vector<int> picks = read("529 937 7 937 1234 900");
+		CHECK((picks == std::vector<int>{ 529, 937 }) && write(picks) == "529 937" && read("").empty());
+		CHECK((typed(picks) == std::vector<int>{ 937, 847, 392, 529 }));
+		CHECK((typed({ 324 }) == std::vector<int>{ 244, 324 }));
+		CHECK(typed(read("529 864 878 937 373 244")).size() <= size_t(MOST));
+		for (auto &gr : GROUPS)
+			for (int i = 0; i < gr.count; i++)
+				CHECK(read(std::to_string(gr.items[i].code)).size() == 1 && gr.items[i].code < 1000);
+		auto play = [&](int n, bool other = false) { while (n--) g.frame(t.frame(g.e, picks, other)); };
+		play(500); CHECK(g.got.empty());                // no character select: nothing typed
+		g.up(); play(500); CHECK(g.got == typed(picks) && t.typed_all == 1 && t.gave_up == 0);
+		play(500); CHECK(g.got.size() == 4);            // once only
+		g.e.select = g.e.ready = false; play(100);
+		picks = { 244, 373, 246, 245, 937 };            // the same digit twice in a row, and all five
+		g.up(); play(600); CHECK(g.got == typed(picks) && g.got.size() == 5 && t.typed_all == 2);
+		g.e.select = g.e.ready = false; play(100);
+		g.up(); play(40); play(1, true); play(500); CHECK(g.got.size() < 2 && t.gave_up == 1);      // the player's own keys: theirs
+		g.e.select = g.e.ready = false; play(100);
+		g.up(); play(60); g.e.select = false; play(30); g.e.select = true; play(600); CHECK(g.got == typed(picks));   // a short break
+		g.e.select = g.e.ready = false; play(100);
+		picks.clear(); g.up(); play(500); CHECK(g.got.empty());
 	}
 	{
 		// touch: a 16:9 screen, places in window heights

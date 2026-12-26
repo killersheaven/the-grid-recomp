@@ -63,6 +63,7 @@
 #include "frontend.h"
 #include "menu.h"
 #include "title_text.h"
+#include "version.h"
 
 #ifdef ZEUS2_LIFTED_CPU
 #include "lifted_cpu.h"
@@ -191,6 +192,8 @@ int host_main(int argc, char **argv)
 	int rescale_at = -1, rescale_to = 1;
 	int reset_at = -1;
 	bool overlap_test = false;
+	int solo_clock = 0;         // --solo-clock: for test runs without a settings file
+	std::vector<int> pick_codes;
 	std::string cores = use_fast_cores(render_pool::threads);     // before the board starts its drawing threads
 	board b;
 	for (int i = 2; i < argc; i++)
@@ -248,6 +251,8 @@ int host_main(int argc, char **argv)
 		else if (a == "--video") our_video = next() != "mame";
 		else if (a == "--scale") { set.scale = std::clamp(std::stoi(next()), 1, 8); scale_given = true; }
 		else if (a == "--overlap") overlap_test = true;
+		else if (a == "--solo-clock") solo_clock = std::stoi(next());
+		else if (a == "--codes") pick_codes = codes::read(next());
 		else if (a == "--flat-full") flat_full = true;
 		else if (a == "--text") sharp_text = next() != "original";
 		else if (a == "--mame-rules") mame_rules = true;
@@ -315,6 +320,9 @@ int host_main(int argc, char **argv)
 		sound_note("sound device: " + audio.device());
 	if (!cores.empty())
 		sound_note(cores);
+	if (window)
+		sound_note(std::string("The Grid ") + GRID_VERSION + ", scale " + std::to_string(set.scale) + ", in-betweens " + (set.smooth ? "on" : "off") + ", run at 60 Hz " + (set.sixty ? "on" : "off")
+			+ ", ROM check at start " + (set.rom_check ? "on" : "off") + ", solo clock " + std::to_string(set.clock_frames()) + ", codes " + (set.codes.empty() ? "none" : codes::write(set.codes)));
 	bool test_skipped = false;
 	std::string arcade_noted;
 	if (skip_test || (window && !set.rom_check && fast))
@@ -451,7 +459,7 @@ int host_main(int argc, char **argv)
 				b.our_video()->set_recording(false);
 		}
 	};
-	// Free Play and Blood are the arcade game's own settings: shown as the board has them
+	// Free Play, Blood and Difficulty are the arcade game's own settings: shown as the board has them
 	// (its test menu changes them too), and written back when changed here
 	int blood_running = set.blood_shown();
 	auto arcade_read = [&] {
@@ -460,6 +468,7 @@ int host_main(int argc, char **argv)
 		{
 			set.blood = std::min(blood, 2);
 			set.free_play = free == 1;
+			set.difficulty = std::clamp(b.adjusted(board::DIFFICULTY), 0, 4) + 1;
 		}
 		blood_running = set.blood_shown();
 	};
@@ -470,13 +479,13 @@ int host_main(int argc, char **argv)
 			blood_running = set.blood_shown();
 		}
 		int blood = b.adjusted(board::BLOOD), free = b.adjusted(board::FREE_PLAY);
-		if (blood == set.blood && free == int(set.free_play))
+		if (blood == set.blood && free == int(set.free_play) && b.adjusted(board::DIFFICULTY) == set.difficulty - 1)
 			return false;
-		set.arcade_wanted = !(b.adjust(board::BLOOD, set.blood) && b.adjust(board::FREE_PLAY, set.free_play));
+		set.arcade_wanted = !(b.adjust(board::BLOOD, set.blood) && b.adjust(board::FREE_PLAY, set.free_play) && b.adjust(board::DIFFICULTY, set.difficulty - 1));
 		return !set.arcade_wanted;
 	};
 	// the arcade game's save cleared and the game started over, as on a first start.
-	// The options stay: volume, Blood and Free Play go into the new save once it is set up.
+	// The options stay: volume, Blood, Free Play and Difficulty go into the new save once it is set up.
 	const int start_up = fast;
 	auto start_over = [&](int frame) {
 		b.factory_reset();
@@ -538,6 +547,8 @@ int host_main(int argc, char **argv)
 	int tween_frames = 0, tween_pause = 0, tween_paused = 0;
 	bitmap_rgb32 half_pic, title_pic;
 
+	codes::typist codes_typist;
+	int codes_noted = 0, codes_gave_up = 0;
 	auto t0 = std::chrono::steady_clock::now();
 	bitmap_rgb32 bmp;
 	uint64_t drawn = 0;         // the number of a picture that may still be being drawn
@@ -580,8 +591,23 @@ int host_main(int argc, char **argv)
 				b.our_video()->set_auto_tween(true);
 			auto away = std::chrono::steady_clock::now() - start;
 			t0 += away;                         // the game's clock stood still
+			audio.pause();
 			last += away;
 		}
+		if (window || !pick_codes.empty())
+		{
+			const auto &picks = window && pick_codes.empty() ? set.codes : pick_codes;
+			const int key = codes_typist.frame(b.code_entry(), picks, b.in.keypad != 0);
+			if (key >= 0)
+				b.in.keypad = controls::keypad_bit(key);
+			if (int n = codes_typist.typed_all + codes_typist.gave_up; n != codes_noted)
+			{
+				codes_noted = n;
+				sound_note("codes " + codes::write(picks) + (codes_typist.gave_up != codes_gave_up ? ": gave up typing" : ": typed"));
+				codes_gave_up = codes_typist.gave_up;
+			}
+		}
+		b.solo_clock(solo_clock ? solo_clock : window ? set.clock_frames() : board::CLOCK_ARCADE);
 		if (open_test && f >= fast + 100)
 		{
 			ctl.press_for(controls::TEST, 8);

@@ -110,7 +110,7 @@ void nudge(float &v, int dir, float step, float lo, float hi)
 	v = std::clamp(std::round((v + dir * step) / step) * step, lo, hi);
 }
 
-const char *const TITLES[] = { "", "OPTIONS", "DIP SWITCHES", "STICKS AND MOUSE", "KEYBOARD AND MOUSE BUTTONS", "GAMEPAD BUTTONS", "CONTROLS", "CREDITS", "RESET GAME" };
+const char *const TITLES[] = { "", "OPTIONS", "DIP SWITCHES", "STICKS AND MOUSE", "KEYBOARD AND MOUSE BUTTONS", "GAMEPAD BUTTONS", "CONTROLS", "CREDITS", "RESET GAME", "CODES" };
 const char *const ACTIONS[controls::COUNT] = { "", "MOVE FORWARD", "MOVE BACK", "MOVE LEFT", "MOVE RIGHT", "HALF STICK",
 	"FIRE (TRIGGER)", "JUMP (THUMB)", "SUPERMOVE", "START", "COIN", "KEYPAD 0", "KEYPAD 1", "KEYPAD 2", "KEYPAD 3", "KEYPAD 4",
 	"KEYPAD 5", "KEYPAD 6", "KEYPAD 7", "KEYPAD 8", "KEYPAD 9", "KEYPAD *", "KEYPAD #", "TEST SWITCH", "SERVICE", "CABINET VOLUME UP",
@@ -151,6 +151,9 @@ bool settings::load(const std::string &path, controls &ctl)
 		else if (k == "blood" && num) blood = int(std::clamp(i, 0L, 2L));
 		else if (k == "rom_check" && num) rom_check = i != 0;
 		else if (k == "free_play" && num) free_play = i != 0;
+		else if (k == "difficulty" && num) difficulty = int(std::clamp(i, 1L, 5L));
+		else if (k == "solo_clock" && (v == "arcade" || v == "slower" || v == "real")) solo_clock = v == "slower" ? 1 : v == "real" ? 2 : 0;
+		else if (k == "codes") codes = codes::read(v);
 		else if (k == "arcade_wanted" && num) arcade_wanted = i != 0;
 		else if (k == "volume_saved" && num) volume_raised = i != 0;
 		else if (k == "volume_raised" && num) volume_tried = i != 0;
@@ -185,7 +188,9 @@ bool settings::save(const std::string &path, const controls &ctl) const
 			"scale = " << scale << "\naspect = " << (aspect == frontend::ASPECT_43 ? "4:3" : aspect == frontend::ASPECT_STRETCH ? "stretch" : "square")
 			<< "\nfullscreen = " << int(fullscreen) << "\npacing = " << (smooth ? "smooth" : "original") << "\nvolume = " << volume << "\nsound_enabled = " << int(sound_enabled)
 			<< "\ndips = " << hex4(dips) << "\nvolume_saved = " << int(volume_raised)
-			<< "\nblood = " << blood << "\nfree_play = " << int(free_play) << "\narcade_wanted = " << int(arcade_wanted)
+			<< "\nblood = " << blood << "\nfree_play = " << int(free_play) << "\ndifficulty = " << difficulty
+			<< "\nsolo_clock = " << (solo_clock == 1 ? "slower" : solo_clock == 2 ? "real" : "arcade") << "\ncodes = " << codes::write(codes)
+			<< "\narcade_wanted = " << int(arcade_wanted)
 			<< "\nrun_at_60 = " << int(sixty)
 			<< "\nrom_check = " << int(rom_check)
 			<< "\nlighting = " << int(lighting)
@@ -333,6 +338,14 @@ void menu::go(page p, int at)
 			if (s.blood)
 				s.dips |= 0x0100;           // the switch would hide it
 		}, nullptr, "THE ARCADE GAME'S OWN BLOOD LEVEL." });
+		add({ "GAME DIFFICULTY", [&s] {
+			static const char *const NAMES[] = { "1 (VERY EASY)", "2 (EASY)", "3 (MEDIUM)", "4 (HARD)", "5 (VERY HARD)" };
+			return std::string(NAMES[s.difficulty - 1]);
+		}, [&s](int d) { s.difficulty = std::clamp(s.difficulty + d, 1, 5); }, nullptr, "THE ARCADE GAME'S OWN SETTING: HOW MANY KNOCKOUTS WIN A LEVEL. FROM THE NEXT LEVEL." });
+		add({ "SOLO CLOCK", [&s] { return std::string(s.solo_clock == 1 ? "SLOWER" : s.solo_clock == 2 ? "REAL SECONDS" : "ARCADE"); },
+			[&s](int d) { s.solo_clock = std::clamp(s.solo_clock + d, 0, 2); }, nullptr,
+			"2:00 LASTS 73 SECONDS ON THE ARCADE CLOCK, 97 ON SLOWER, 120 ON REAL SECONDS." });
+		page_row("CODES", CODES, "KEYPAD CODES TYPED FOR YOU AT THE FIGHTER SELECT.");
 		add({ "INTERNAL RESOLUTION", [&s] { return number("%.0fX  (", s.scale) + number("%.0f", 512 * s.scale) + number("X%.0f)", 400 * s.scale); },
 			[&s](int d) { s.scale = std::clamp(s.scale + d, 1, 4); }, nullptr, "FINER 3D. GO LOWER IF THE GAME SLOWS DOWN." });
 		add({ "LIGHTING (TEST)", [&s, on_off] { return on_off(s.lighting); }, [&s](int) { s.lighting = !s.lighting; }, nullptr,
@@ -366,6 +379,14 @@ void menu::go(page p, int at)
 		add({ "RESET ALL OPTIONS", nullptr, nullptr, [this] { bool raised = m_set.volume_raised; m_set = m_standard; m_set.volume_raised = raised; m_ctl.reset_settings(); }, "ALL OPTIONS, STICKS AND BUTTONS BACK TO THE DEFAULTS." });
 		if (!m_front)
 			add({ "QUIT", nullptr, nullptr, [this] { quit = true; m_open = false; } });
+	}
+	else if (p == CODES)
+	{
+		for (const code_group &g : codes::GROUPS)
+			add({ g.label, [&s, &g] { int i = codes::picked(g, s.codes); return std::string(i < 0 ? "OFF" : g.items[i].name); },
+				[this, &s, &g](int d) { m_full = codes::change(g, s.codes, d) ? -1 : m_at; }, nullptr, g.hint });
+		add({ "ALL OFF", nullptr, nullptr, [this, &s] { s.codes.clear(); m_full = -1; } });
+		add({ "BACK", nullptr, nullptr, [this] { back(); } });
 	}
 	else if (p == DIPS)
 	{
@@ -777,7 +798,12 @@ void menu::draw(bitmap_rgb32 &pic, const bitmap_rgb32 &behind)
 			}
 		text(pic, x0 + 7 * d + 20, y0 + 42, 2, "The left stick now. Light squares: the game walks.", GREY);
 	}
-	const char *hint = m_waiting ? (m_page == PAD ? "BACK: LEAVE IT AS IT IS" : "ESC: LEAVE IT AS IT IS") : m_rows[m_at].hint;
+	if (m_page == CODES)
+	{
+		std::string used = "TYPED AT THE FIGHTER SELECT: " + std::to_string(codes::typed(m_set.codes).size()) + " OF 5. PICK YOUR FIGHTER AFTER THE LAST ONE.";
+		text(pic, W - 60 - width(used, 2), H - 110, 2, used, GREY);
+	}
+	const char *hint = m_page == CODES && m_full == m_at ? "NO ROOM: THE GAME TAKES FIVE CODES AT MOST. TURN ANOTHER ONE OFF FIRST." : m_waiting ? (m_page == PAD ? "BACK: LEAVE IT AS IT IS" : "ESC: LEAVE IT AS IT IS") : m_rows[m_at].hint;
 	text(pic, 60, H - 76, 2, hint, WHITE);
 	text(pic, 60, H - 42, 2, "ARROWS, D-PAD OR MOUSE: CHOOSE AND CHANGE     ENTER OR A: OK     ESC OR B: BACK", GREY);
 }

@@ -10,6 +10,17 @@ static constexpr double TARGET = 0.090;     // seconds of delay to hold
 #else
 static constexpr double TARGET = 0.070;
 #endif
+static constexpr double HOLD_MORE = 0.030, HOLD_MOST = 0.180;   // more of it after each break in the sound, for this session
+
+static int64_t clock_now()
+{
+#ifdef SOUND_SIM
+	extern int64_t fake_now;        // nanoseconds
+	return fake_now;
+#else
+	return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+#endif
+}
 
 #if defined(_WIN32) && !defined(SOUND_SIM)
 
@@ -185,31 +196,38 @@ void audio_out::push(const std::vector<int16_t> &in)
 		delay_sum += q;
 		delay_n++;
 	}
-	const bool restart = q <= 0;
+	const int64_t now = clock_now();
+	const bool restart = q <= 0, stood_still = m_paused || now - m_last_push > 250000000;
+	m_hold = std::max(m_hold, TARGET);
+	m_last_push = now;
+	m_paused = false;
 	if (restart)
 	{
 		// (re)start with a short silence so the next blocks arrive in time,
 		// faded from the last sound played so it doesn't click
-		if (pushes > 1)
+		if (pushes > 1 && !stood_still)
+		{
 			gaps++;
-		std::vector<int16_t> quiet(size_t(TARGET * m_rate) * 2, 0);
+			m_hold = std::min(m_hold + HOLD_MORE, HOLD_MOST);
+		}
+		std::vector<int16_t> quiet(size_t(m_hold * m_rate) * 2, 0);
 		for (size_t i = 0; i < FADE; i++)
 			for (int c = 0; c < 2; c++)
 				quiet[i * 2 + c] = int16_t(level_of(m_last[c], m_volume) * (1 - float(i + 1) / FADE));
 		send(std::move(quiet));
 	}
-	if (queued() > 0.25)
+	if (queued() > 0.25 + (m_hold - TARGET))
 	{
 		dropped++;
 		return;
 	}
 	// well under the delay to hold, the game isn't keeping up: ease the rate
 	// down until the queue fills again, and back up once it has
-	const double low = (TARGET * 0.8 - q) / TARGET;
-	m_slow = std::clamp(m_slow + low * 0.01, 0.0, 0.3);
-	const double slow = std::clamp(m_slow + std::max(0.0, low) * 0.15, 0.0, 0.35);
+	const double low = (m_hold * 0.8 - q) / m_hold;
+	m_slow = std::clamp(m_slow + low * (low > 0 ? 0.02 : 0.01), 0.0, 0.3);
+	const double slow = std::clamp(m_slow + std::max(0.0, low) * 0.45, 0.0, 0.35);
 	m_stat.slow += slow;
-	double step = (1.0 + std::clamp((queued() - TARGET) * 0.1, -0.005, 0.005)) * (1.0 - slow) * m_speed;
+	double step = (1.0 + std::clamp((queued() - m_hold) * 0.1, -0.005, 0.005)) * (1.0 - slow) * m_speed;
 	size_t made = 0;
 	std::vector<int16_t> out;
 	size_t n = in.size() / 2;
@@ -244,8 +262,8 @@ std::string audio_out::report()
 	{
 		double wall = std::chrono::duration<double>(std::chrono::steady_clock::duration(now - t.from)).count();
 		char text[320];
-		snprintf(text, sizeof text, "sound: game made %.1f%% of real time, waiting ms least %.0f average %.0f most %.0f, gaps %d, dropped %d, refused %d, slowed %.1f%%, peak %d, level %.0f, volume %.0f%%",
-			t.in / m_rate / wall * 100, t.least * 1000, t.delay / t.blocks * 1000, t.most * 1000, gaps - t.gaps, dropped - t.dropped, errors - t.errors,
+		snprintf(text, sizeof text, "sound: game made %.1f%% of real time, waiting ms least %.0f average %.0f most %.0f of %.0f, gaps %d, dropped %d, refused %d, slowed %.1f%%, peak %d, level %.0f, volume %.0f%%",
+			t.in / m_rate / wall * 100, t.least * 1000, t.delay / t.blocks * 1000, t.most * 1000, m_hold * 1000, gaps - t.gaps, dropped - t.dropped, errors - t.errors,
 			t.slow / t.blocks * 100, t.peak, std::sqrt(t.square / std::max(1.0, t.in * 2)), m_volume * 100);
 		line = text;
 	}

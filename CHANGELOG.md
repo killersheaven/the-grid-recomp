@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.1-alpha-R14q (private test build)
+- Sound: when the game falls behind, the sound slows down with it sooner, instead of running out. If it breaks up anyway, a little more sound is kept waiting from then on (up to 180 ms). The menu and leaving the app no longer count as a break.
+- Options has **Game difficulty**, 1 to 5: the arcade game's own setting, the same one as in its test menu.
+- Options has **Solo clock**: Arcade (to start with), Slower or Real seconds. 2:00 lasts about 73, 97 or 120 seconds. With Arcade nothing in the game is touched.
+- Options has **Codes**: the game's own keypad codes, picked from a list and typed for you at the fighter select, everything off to start with. The game takes five entries, and the list keeps to that.
+- `log.txt` says which version is running and with which options.
+
 ## v0.1.1-alpha-R14o (private test build)
 - With original frame pacing, a frame is drawn while the game works on its next one, instead of the game waiting for the picture. A frame now takes about as long as the slower of the two. Pictures are the same, pixel for pixel; they reach the screen up to a frame later when drawing is the slow part.
 - Options has **Run at 60 Hz**, off to start with. On: one game frame for each refresh of a 60 Hz screen, so motion is even, but the game, its timers and its music run 5% fast (music is also slightly higher). Off: the cabinet's own 57.1 frames a second.

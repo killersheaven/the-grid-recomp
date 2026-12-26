@@ -228,6 +228,36 @@ void board::blood_now(int from, int to)
 		m_ram0[0x5003] = uint32_t(to);
 }
 
+void board::solo_clock(int frames)
+{
+	uint32_t &now = m_ram0[0x5022];
+	if (now == uint32_t(frames) || (now != CLOCK_ARCADE && now != uint32_t(m_clock)))   // right already, or the last five seconds
+		return;
+	if (m_ram0[0x38efb] == 0x08600022 && m_ram0[0x38efc] == 0x15205022)     // LDI 34,R0; STI R0,(5022)
+		now = uint32_t(m_clock = frames);
+}
+
+codes::entry board::code_entry() const
+{
+	codes::entry e;
+	// v1.2's code screen (34B7D) and keypad reader (30BDE)
+	if (m_ram0[0x34b7d] != 0x62034c4c || m_ram0[0x34bbe] != 0x00034bca || m_ram0[0x30bde] != 0x086a0001 || m_ram0[0x400] != 1)
+		return e;
+	// The program's tasks: a list from 517E on; +3 is what a task is, +B its table.
+	bool screen = false, reader = false;
+	uint32_t at = m_ram0[0x517e];
+	for (int n = 0; at && at < 0x3fff0 && n < 256; at = m_ram0[at], n++)
+	{
+		screen |= m_ram0[at + 3] == 0x639;
+		reader |= m_ram0[at + 3] == 0x656 && m_ram0[at + 0xb] == 0x34bbe;
+	}
+	e.select = screen && int32_t(m_ram0[0x5006]) < 0;       // the fighter chosen, below 0 until then
+	e.ready = e.select && reader;
+	e.left = int(m_ram0[0xcf4d]);
+	e.digit = int(m_ram0[0xcf49]);
+	return e;
+}
+
 bool board::skip_system_test()
 {
 #ifdef ZEUS2_LIFTED_CPU
