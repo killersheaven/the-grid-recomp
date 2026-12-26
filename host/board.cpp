@@ -228,6 +228,18 @@ void board::blood_now(int from, int to)
 		m_ram0[0x5003] = uint32_t(to);
 }
 
+bool board::skip_system_test()
+{
+#ifdef ZEUS2_LIFTED_CPU
+	if (read(0xa49f16) == 0x086a0001 && read(0xa49f17) == 0x62a44680)       // LDI 1,AR2; CALL A44680
+	{
+		m_cpu->host_argument(0xa44680, 0);
+		return true;
+	}
+#endif
+	return false;
+}
+
 void board::reset()
 {
 	// midzeus_state::machine_reset: RAM gets the first 1 MB of maindata and the

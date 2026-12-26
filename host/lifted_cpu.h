@@ -25,6 +25,8 @@ public:
 	uint32_t &host_pc() { return m_c.pc; }
 	uint32_t &host_reg(int r) { return m_c.r[r].man; }
 	bool host_idling() const { return m_c.idling != 0; }
+	// each time the program enters the routine at pc, its argument AR2 is value instead
+	void host_argument(uint32_t pc, uint32_t value) { m_arg_pc = pc; m_arg_value = value; m_blocks[pc & (BLOCK_SLOTS - 1)] = {}; }
 	uint32_t host_bus_control_r() const { return m_primary_bus_control; }
 	void host_bus_control_w(uint32_t d) { m_primary_bus_control = d; }
 
@@ -92,5 +94,6 @@ private:
 	static constexpr uint32_t BLOCK_SLOTS = 1 << 16;
 	std::vector<block_slot> m_blocks = std::vector<block_slot>(BLOCK_SLOTS);
 	uint32_t m_irq_state = 0;
+	uint32_t m_arg_pc = 0xFFFFFFFFu, m_arg_value = 0;
 	uint32_t m_primary_bus_control = 0x000010f8u;
 };

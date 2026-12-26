@@ -89,6 +89,11 @@ public:
 	bool adjust(adjustment which, int value);
 	// the blood level the running game took from there (and the DIP switch) when it started
 	void blood_now(int from, int to);
+	// The game's start-up routine takes an argument: 1 runs the arcade board's system test
+	// (memory, ROM checksums, sound board) first, 0 goes straight on. The game itself always
+	// passes 1. False if this version's code isn't the one we know.
+	bool skip_system_test();
+	static constexpr int SYSTEM_TEST_FRAMES = 1342;
 	void reset();
 
 	// run until the next frame boundary; false on a CPU fault

@@ -34,6 +34,7 @@
 //                     They go over --controls; options given here go over them
 //   --default-pacing original|smooth  frame pacing until the player picks one (default smooth)
 //   --no-splash       start without the Killers' Heaven screen
+//   --skip-test       start without the arcade board's own system test (the window does unless the options say otherwise)
 //   --fast <n>        with --window: run the first n frames at full speed, without sound
 //   --background      don't take the keyboard focus when the window opens
 //   --script <file>   scripted input for tests (format in controls.cpp)
@@ -172,6 +173,7 @@ int host_main(int argc, char **argv)
 	unsigned dips_to = 0xffff;
 	bool background = false;
 	int snap_from = 0, fast = 0;
+	bool skip_test = false;
 	std::string zcap;
 	std::vector<int> zcap_at;
 	controls ctl;
@@ -203,6 +205,7 @@ int host_main(int argc, char **argv)
 		else if (a == "--sound") sound = next();
 		else if (a == "--render-threads") render_pool::threads = std::stoi(next());
 		else if (a == "--fast") fast = std::stoi(next());
+		else if (a == "--skip-test") skip_test = true;
 		else if (a == "--zcap") zcap = next();
 		else if (a == "--zcap-at") zcap_at.push_back(std::stoi(next()));
 		else if (a == "--snap-from") snap_from = std::stoi(next());
@@ -307,6 +310,15 @@ int host_main(int argc, char **argv)
 		sound_note("sound device: " + audio.device());
 	if (!cores.empty())
 		sound_note(cores);
+	bool test_skipped = false;
+	std::string arcade_noted;
+	if (skip_test || (window && !set.rom_check && fast))
+	{
+		if ((test_skipped = b.skip_system_test()))
+			fast = std::max(fast - board::SYSTEM_TEST_FRAMES, 0);
+		else
+			sound_note("the arcade board's own test can't be skipped in this version");
+	}
 	b.dcs.keep_samples = !wav.empty();
 	if (window && !dips_given)
 		b.in.dips = set.dips;
@@ -673,6 +685,12 @@ int host_main(int argc, char **argv)
 				sound_note("start-up done in " + std::to_string(int(ms_since(speed_from))) + " ms");
 			if (f >= fast && (f - fast) % 570 == 0)         // every 10 s
 			{
+				// the game's own settings as the board has them, when they change
+				int blood = b.adjusted(board::BLOOD), free = b.adjusted(board::FREE_PLAY);
+				std::string now = "the game's settings: blood " + (blood < 0 ? std::string("not set up yet") : std::to_string(blood) + " (0 none, 1 normal, 2 max)") +
+					", free play " + (free == 1 ? "on" : "off") + ", its own test at the start " + (test_skipped ? "skipped" : "run");
+				if (now != arcade_noted)
+					sound_note(arcade_noted = now);
 				if (b.dcs.keep_live && f > fast)
 					sound_note(audio.report() + ", master volume " + std::to_string(b.dcs.master_volume));
 				char s[400];

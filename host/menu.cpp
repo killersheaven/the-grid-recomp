@@ -148,6 +148,7 @@ bool settings::load(const std::string &path, controls &ctl)
 		else if (k == "game_text" && (v == "sharp" || v == "original")) game_text = v == "sharp";
 		else if (k == "lighting" && num) lighting = i != 0;
 		else if (k == "blood" && num) blood = int(std::clamp(i, 0L, 2L));
+		else if (k == "rom_check" && num) rom_check = i != 0;
 		else if (k == "free_play" && num) free_play = i != 0;
 		else if (k == "arcade_wanted" && num) arcade_wanted = i != 0;
 		else if (k == "volume_saved" && num) volume_raised = i != 0;
@@ -183,6 +184,7 @@ bool settings::save(const std::string &path, const controls &ctl) const
 			<< "\nfullscreen = " << int(fullscreen) << "\npacing = " << (smooth ? "smooth" : "original") << "\nvolume = " << volume << "\nsound_enabled = " << int(sound_enabled)
 			<< "\ndips = " << hex4(dips) << "\nvolume_saved = " << int(volume_raised)
 			<< "\nblood = " << blood << "\nfree_play = " << int(free_play) << "\narcade_wanted = " << int(arcade_wanted)
+			<< "\nrom_check = " << int(rom_check)
 			<< "\nlighting = " << int(lighting)
 			<< "\ngame_text = " << (game_text ? "sharp" : "original")
 			<< "\n"
@@ -342,6 +344,8 @@ void menu::go(page p, int at)
 				[&c](int d) { c.fingers.mode = (c.fingers.mode + d + 3) % 3; }, nullptr, "AUTO: HIDDEN WHILE A GAMEPAD IS USED. TOUCH THE SCREEN TO BRING THEM BACK." });
 		if (frontend::has_touch)
 			add({ "TOUCH LAYOUT", nullptr, nullptr, [this] { m_ctl.fingers.edit(true); m_editing = true; }, "MOVE AND RESIZE THE ON-SCREEN BUTTONS, AND SET HOW CLEAR THEY ARE." });
+		add({ "ROM CHECK AT START", [&s, on_off] { return on_off(s.rom_check); }, [&s](int) { s.rom_check = !s.rom_check; }, nullptr,
+			"ON: THE ARCADE BOARD TESTS ITS CHIPS FIRST, AS THE CABINET DOES. FROM THE NEXT START." });
 		page_row("DIP SWITCHES", DIPS, "THE ARCADE GAME'S OWN SETTINGS: VOLUME, COINS, DIFFICULTY AND MORE.");
 		page_row("STICKS AND MOUSE", STICKS, "DEAD ZONE, CURVE, SPEED AND THE 49-WAY STICK.");
 		page_row("GAMEPAD BUTTONS", PAD, "");

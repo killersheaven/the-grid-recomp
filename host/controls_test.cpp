@@ -175,6 +175,7 @@ int main(int argc, char **argv)
 		c.point(0.5f, 0.2f, true); CHECK(key(40) && c.fingers.editing() && s.scale == 4);   // a tap there isn't one on the rows
 		c.fingers.edit(false); c.point(0.5f, 0.2f, true); m.frame(now += 0.02); CHECK(s.scale == 4 && c.grab);  // nor the one that ends it
 		key(13); CHECK(c.fingers.editing()); CHECK(key(27) && !c.fingers.editing() && c.grab);   // Esc or a pad's B ends it too
+		tap(PAD_DOWN); CHECK(!s.rom_check); tap(PAD_RIGHT); CHECK(s.rom_check); shot("menu_rom_check.ppm"); tap(PAD_LEFT); CHECK(!s.rom_check);
 		tap(PAD_DOWN); tap(PAD_A); shot("menu_dips.ppm");  // DIP switches
 		tap(PAD_DOWN); tap(PAD_RIGHT); CHECK(s.dips == 0xfeff); tap(PAD_DOWN); tap(PAD_RIGHT); CHECK(s.dips == 0xfefe);
 		tap(PAD_DOWN); tap(PAD_LEFT); CHECK(s.dips == 0xfec0); tap(PAD_RIGHT); CHECK(s.dips == 0xfefe); tap(PAD_RIGHT); CHECK(s.dips == 0xfef8);
@@ -229,6 +230,13 @@ int main(int argc, char **argv)
 		CHECK(s2.game_text == s.game_text);
 		CHECK(s2.dips == 0xfef8 && s2.volume_raised == s.volume_raised);
 		CHECK(!settings().lighting && s2.lighting == s.lighting);
+		{
+			settings on = s, back;
+			CHECK(!on.rom_check);
+			on.rom_check = true;
+			CHECK(on.save(path, c) && back.load(path, c2) && back.rom_check);
+			CHECK(s.save(path, c) && s2.load(path, c2) && !s2.rom_check);
+		}
 		{
 			settings lit = s, back;
 			lit.lighting = true;

@@ -25,6 +25,7 @@ struct settings
 #endif
 	int volume = VOLUME_START;
 	bool sound_enabled = true;
+	bool rom_check = false;     // run the arcade board's own system test at every start, as the cabinet does
 	float live_volume() const { return sound_enabled ? volume / 100.0f : 0.0f; }
 	bool game_text = true;      // the game's letters drawn again, sharp (runtime/grid_text.h)
 	uint16_t dips = 0xffff;     // the board's DIP switches, a 0 is a switch turned on

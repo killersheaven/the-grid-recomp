@@ -177,9 +177,15 @@ void tms320c3x_device::host_run(int cycles)
 		// a direct-mapped cache in front of the lifted code's binary search:
 		// the game's wait loop alone enters about 200,000 blocks a frame
 		block_slot &slot = m_blocks[pc & (BLOCK_SLOTS - 1)];
-		if (slot.pc != pc)
-			slot = { pc, c3x_lookup_block(pc) };
-		c3x_block_fn fn = slot.fn;     // a pc never cached is 0xFFFFFFFF, outside the 24-bit space
+		c3x_block_fn fn = slot.fn;
+		if (slot.pc != pc)      // a pc never cached is 0xFFFFFFFF, outside the 24-bit space
+		{
+			fn = c3x_lookup_block(pc);
+			if (pc == m_arg_pc)
+				C3X_I(&m_c, C3X_AR0 + 2) = m_arg_value;     // and never cached, so it comes here every time
+			else
+				slot = { pc, fn };
+		}
 		if (!fn)
 		{
 			char buf[128];
