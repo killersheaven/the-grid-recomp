@@ -23,6 +23,9 @@ class zeus2_video
 public:
 	static constexpr uint32_t WAVE_BLOCKS = 1024 * 2048;            // 8 bytes each
 	static constexpr uint32_t FRAME_W = 512, FRAME_ROWS = 2048;     // colour and depth, native pixels
+	// Two more pictures after the chip's own rows, for the in-between ones. The chip's rows are
+	// all the game's: it keeps pictures and textures in the ones it doesn't show (800-1599)
+	static constexpr uint32_t ALL_ROWS = FRAME_ROWS + 800;
 
 	// everything a picture depends on
 	struct state
@@ -219,6 +222,7 @@ private:
 	void copy_shown(const copy_out &c, size_t y0, size_t y1) const;     // rows of the visible picture
 	void wait_idle();
 	void rows_used(int lo, int hi);
+	int rows_end(int y) const { return int(y < int(FRAME_ROWS) * m_n ? FRAME_ROWS : ALL_ROWS) * m_n; }   // of the chip's rows or of ours, whichever y is in
 	bool m_pal_new = true;
 	std::unique_ptr<pool> m_pool;
 };

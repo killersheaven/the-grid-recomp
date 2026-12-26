@@ -189,8 +189,8 @@ struct zeus2_video::pool
 zeus2_video::zeus2_video(int scale, int threads)
 	: m_n(std::max(scale, 1))
 	, m_wave(new uint32_t[WAVE_BLOCKS * 2]())
-	, m_color(new uint32_t[size_t(FRAME_W) * FRAME_ROWS * m_n * m_n]())
-	, m_depth(new int32_t[size_t(FRAME_W) * FRAME_ROWS * m_n * m_n]())
+	, m_color(new uint32_t[size_t(FRAME_W) * ALL_ROWS * m_n * m_n]())
+	, m_depth(new int32_t[size_t(FRAME_W) * ALL_ROWS * m_n * m_n]())
 {
 	if (threads <= 0)
 		threads = std::clamp(int(std::thread::hardware_concurrency()) / 2, 1, 16);
@@ -1062,6 +1062,8 @@ void zeus2_video::flush()
 
 void zeus2_video::rows_used(int lo, int hi)
 {
+	if (lo >= int(FRAME_ROWS))      // our own rows, never shown by the chip
+		return;
 	m_build.row_lo = std::min(m_build.row_lo, lo);
 	m_build.row_hi = std::max(m_build.row_hi, hi);
 }
@@ -1069,14 +1071,13 @@ void zeus2_video::rows_used(int lo, int hi)
 // Rows of the frame memory an op touches, in this scale's rows: [lo, hi)
 void zeus2_video::op_rows(const op &o, int &lo, int &hi) const
 {
-	int total = int(FRAME_ROWS) * m_n;
 	if (o.mat < 0)
 	{
 		uint32_t rows = (o.col + o.count + FRAME_W - 1) / FRAME_W;
-		if (o.row + rows > FRAME_ROWS)
+		if (uint32_t(o.row) < FRAME_ROWS && o.row + rows > FRAME_ROWS)
 		{
 			lo = 0;
-			hi = total;
+			hi = int(FRAME_ROWS) * m_n;     // it goes on from the first row
 			return;
 		}
 		lo = o.row * m_n;
@@ -1084,7 +1085,7 @@ void zeus2_video::op_rows(const op &o, int &lo, int &hi) const
 		return;
 	}
 	int rep = m_job.mats[o.mat].flat ? m_n : 1;
-	int bottom = std::min(o.bottom, total / rep - o.row);
+	int bottom = std::min(o.bottom, rows_end(o.row * rep) / rep - o.row);
 	lo = (o.row + o.top) * rep;
 	hi = (o.row + bottom) * rep;
 }
@@ -1094,7 +1095,7 @@ void zeus2_video::op_rows(const op &o, int &lo, int &hi) const
 void zeus2_video::draw_all()
 {
 	constexpr int BAND = 8;
-	int bands = int(FRAME_ROWS) * m_n / BAND;
+	int bands = int(ALL_ROWS) * m_n / BAND;
 	if (int(m_bins.size()) != bands)
 		m_bins.assign(bands, {});
 	for (int b : m_used)
@@ -1142,7 +1143,7 @@ void zeus2_video::fill_rows(const op &o, int lo, int hi) const
 	size_t w = size_t(FRAME_W) * m_n;
 	uint32_t left = o.count;
 	uint32_t col = o.col;
-	for (uint32_t row = o.row; left; row = (row + 1) % FRAME_ROWS, col = 0)
+	for (uint32_t row = o.row; left; row = row + 1 == FRAME_ROWS ? 0 : row + 1, col = 0)
 	{
 		uint32_t part = std::min(left, FRAME_W - col);
 		left -= part;
@@ -1163,7 +1164,7 @@ void zeus2_video::draw_triangle(const op &o, int lo, int hi) const
 	size_t w = size_t(FRAME_W) * m_n;
 	// a 2D-layer op is in native units: each of its rows covers m_n rows here
 	int rep = m.flat ? m_n : 1;
-	int bottom = std::min(o.bottom, int(FRAME_ROWS) * m_n / rep - o.row);
+	int bottom = std::min(o.bottom, rows_end(o.row * rep) / rep - o.row);
 	int first = std::max(o.top, lo / rep - o.row);
 	bottom = std::min(bottom, (hi + rep - 1) / rep - o.row);
 	for (int y = first; y < bottom; y++)
@@ -1621,7 +1622,7 @@ bool zeus2_video::tween_build(float t, int &row)
 	if (!redrawable(A) || !redrawable(B))
 		return false;
 	m_scratch ^= 1;
-	row = m_scratch ? 1024 : 1536;          // free rows of the frame memory
+	row = int(FRAME_ROWS) + (m_scratch ? 400 : 0);
 	op c = {};
 	c.mat = -1;
 	c.row = row;
