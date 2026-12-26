@@ -145,13 +145,30 @@ int main(int argc, char **argv)
 		bitmap_rgb32 pic, none;
 		auto shot = [&](const char *n) { m.draw(pic, none); if (!dir.empty()) write_ppm(dir + "/" + n, pic); };
 		shot("menu_main.ppm");
+		tap(PAD_DOWN); tap(PAD_RIGHT); CHECK(s.free_play); tap(PAD_LEFT); CHECK(!s.free_play);
+		tap(PAD_DOWN); CHECK(s.blood_shown() == 1); tap(PAD_RIGHT); CHECK(s.blood_shown() == 2); shot("menu_blood.ppm");
+		tap(PAD_RIGHT); CHECK(s.blood_shown() == 0); tap(PAD_LEFT); CHECK(s.blood_shown() == 2); tap(PAD_LEFT);
+		s.dips = 0xfeff; CHECK(s.blood_shown() == 0); tap(PAD_RIGHT); CHECK(s.blood_shown() == 1 && s.dips == 0xffff);
+		tap(PAD_DOWN); CHECK(s.difficulty == 3); tap(PAD_LEFT); CHECK(s.difficulty == 2); shot("menu_difficulty.ppm");
+		for (int i = 0; i < 5; i++) tap(PAD_RIGHT);
+		CHECK(s.difficulty == 5);
+		tap(PAD_DOWN); CHECK(s.solo_clock == 0 && s.clock_frames() == 34); tap(PAD_LEFT); CHECK(s.solo_clock == 0); tap(PAD_RIGHT); CHECK(s.clock_frames() == 46); shot("menu_clock.ppm");
+		tap(PAD_RIGHT); tap(PAD_RIGHT); CHECK(s.clock_frames() == 57);
+		tap(PAD_DOWN); CHECK(tap(PAD_A)); CHECK(s.codes.empty()); tap(PAD_RIGHT); CHECK(codes::typed(s.codes) == std::vector<int>{ 937 }); shot("menu_codes.ppm");
+		for (int i = 0; i < 2; i++) tap(PAD_UP);        // Back, All off
+		CHECK(tap(PAD_A) && s.codes.empty());
+		tap(PAD_UP); tap(PAD_RIGHT); tap(PAD_UP); tap(PAD_RIGHT);
+		CHECK(codes::typed(s.codes) == (std::vector<int>{ 774, 864, 847, 392, 226 }));
+		tap(PAD_UP); tap(PAD_RIGHT); CHECK(codes::typed(s.codes).size() == 5); shot("menu_codes_full.ppm");
+		CHECK(tap(PAD_B));
 		tap(PAD_DOWN); tap(PAD_RIGHT); CHECK(s.scale == 2);
 		for (int i = 0; i < 9; i++) tap(PAD_RIGHT);
 		CHECK(s.scale == 4);
 		tap(PAD_DOWN); tap(PAD_RIGHT); CHECK(s.lighting); tap(PAD_RIGHT); CHECK(!s.lighting);
 		tap(PAD_DOWN); tap(PAD_RIGHT); CHECK(s.aspect == frontend::ASPECT_STRETCH);
 		key(40); key(39); CHECK(s.fullscreen);          // the arrow keys do the same
-		key(40); key(37); CHECK(!s.smooth);
+		key(40); key(37); CHECK(!s.smooth); shot("menu_pacing.ppm");
+		key(40); CHECK(!s.sixty); key(39); CHECK(s.sixty); shot("menu_sixty.ppm");
 		key(40); CHECK(s.sound_enabled && s.live_volume() == 1.0f);
 		key(37); CHECK(!s.sound_enabled && s.live_volume() == 0.0f);
 		key(40); key(37); CHECK(s.volume == 95 && s.live_volume() == 0.0f);
@@ -161,12 +178,21 @@ int main(int argc, char **argv)
 		for (int i = 0; i < 60; i++) m.frame(now += 0.02);
 		CHECK(s.volume < 60 && s.volume > 0);
 		c.pad.buttons = 0; m.frame(now += 0.02);
+		c.pad.buttons = PAD_RIGHT;                      // up past the arcade's own level, and no further
+		for (int i = 0; i < 400; i++) m.frame(now += 0.02);
+		CHECK(s.volume == settings::VOLUME_MAX && settings().live_volume() == 1.0f);
+		c.pad.buttons = 0; m.frame(now += 0.02); shot("menu_volume.ppm");
 		int volume = s.volume;
 		key(40); key(39); CHECK(c.fingers.mode == touch::ON); key(37);
 		key(40); CHECK(key(13) && c.fingers.editing());     // the touch layout editor
 		c.point(0.5f, 0.2f, true); CHECK(key(40) && c.fingers.editing() && s.scale == 4);   // a tap there isn't one on the rows
 		c.fingers.edit(false); c.point(0.5f, 0.2f, true); m.frame(now += 0.02); CHECK(s.scale == 4 && c.grab);  // nor the one that ends it
 		key(13); CHECK(c.fingers.editing()); CHECK(key(27) && !c.fingers.editing() && c.grab);   // Esc or a pad's B ends it too
+		tap(PAD_DOWN); CHECK(!s.rom_check); tap(PAD_RIGHT); CHECK(s.rom_check); shot("menu_rom_check.ppm"); tap(PAD_LEFT); CHECK(!s.rom_check);
+		tap(PAD_DOWN); tap(PAD_A); shot("menu_dips.ppm");  // DIP switches
+		tap(PAD_DOWN); tap(PAD_RIGHT); CHECK(s.dips == 0xfeff); tap(PAD_DOWN); tap(PAD_RIGHT); CHECK(s.dips == 0xfefe);
+		tap(PAD_DOWN); tap(PAD_LEFT); CHECK(s.dips == 0xfec0); tap(PAD_RIGHT); CHECK(s.dips == 0xfefe); tap(PAD_RIGHT); CHECK(s.dips == 0xfef8);
+		CHECK(tap(PAD_B));
 		tap(PAD_DOWN); tap(PAD_A);                      // sticks
 		c.pad.lx = 0.5f; c.pad.ly = 1; m.frame(now += 0.02); shot("menu_sticks.ppm"); c.pad.lx = c.pad.ly = 0;
 		tap(PAD_A); CHECK(!c.arcade_stick);
@@ -215,7 +241,17 @@ int main(int argc, char **argv)
 		}
 		CHECK(!s2.sound_enabled && s2.live_volume() == 0.0f);
 		CHECK(s2.game_text == s.game_text);
+		CHECK(s2.difficulty == 5 && s2.solo_clock == 2 && s2.codes == s.codes && s2.codes.size() == 2);
+		CHECK(settings().clock_frames() == 34 && settings().codes.empty() && settings().difficulty == 3);
+		CHECK(s2.dips == 0xfef8 && s2.volume_raised == s.volume_raised);
 		CHECK(!settings().lighting && s2.lighting == s.lighting);
+		{
+			settings on = s, back;
+			CHECK(!on.rom_check);
+			on.rom_check = true;
+			CHECK(on.save(path, c) && back.load(path, c2) && back.rom_check);
+			CHECK(s.save(path, c) && s2.load(path, c2) && !s2.rom_check);
+		}
 		{
 			settings lit = s, back;
 			lit.lighting = true;
@@ -223,7 +259,7 @@ int main(int argc, char **argv)
 			CHECK(s.save(path, c) && s2.load(path, c2) && s2.lighting == s.lighting);
 		}
 		CHECK(c2.fingers.mode == c.fingers.mode && c2.fingers.speed == c.fingers.speed);
-		CHECK(s2.scale == 4 && s2.aspect == s.aspect && s2.fullscreen && !s2.smooth && s2.volume == volume);
+		CHECK(s2.scale == 4 && s2.aspect == s.aspect && s2.fullscreen && !s2.smooth && s2.sixty && s2.volume == volume);
 		c2.set("key.p", "none");
 		CHECK(!c2.arcade_stick && c2.bound(controls::DOWN, false).empty() && c2.bound(controls::TRIGGER, true) == "lt");
 		c.set("key.p", "none");
@@ -232,8 +268,16 @@ int main(int argc, char **argv)
 		c.pad = {};
 		m.open();
 		key(38); key(38); key(13);                      // up from the top: quit, then reset everything
-		CHECK(s.scale == 1 && s.sound_enabled && s.volume == 100 && c.save() == controls().save());
+		CHECK(!s.sixty && s.dips == 0xffff && s.scale == 1 && s.sound_enabled && s.volume == settings::VOLUME_START && c.save() == controls().save());
 		key(40); CHECK(!key(13) && m.quit);
+		// Reset game asks first, No is the chosen row, and the options stay
+		s.scale = 3;
+		m.open(); key(38); key(38); key(38); CHECK(key(13)); shot("menu_reset.ppm");
+		CHECK(key(13) && !m.reset_wanted);
+		CHECK(key(13) && key(27) && !m.reset_wanted);
+		CHECK(key(13) && key(40)); CHECK(!key(13) && m.reset_wanted && !m.quit && s.scale == 3);
+		m.open(); CHECK(!m.reset_wanted); CHECK(!key(27));
+		s.scale = 1;
 		// the front menu, with keys, a gamepad and a pointer
 		m.open(true);
 		m.frame(now += 0.02); shot("menu_front.ppm");
@@ -243,8 +287,8 @@ int main(int argc, char **argv)
 		m.open(true); CHECK(at(0.5f, 530 / 960.0f, false)); CHECK(!at(0.5f, 530 / 960.0f, true) && m.clicked && !m.quit);
 		at(0.5f, 530 / 960.0f, true); CHECK(!c.pointer.click);                  // no menu: the pointer is nobody's
 		m.open(true); CHECK(at(0.5f, 594 / 960.0f, true)); shot("menu_front_options.ppm");
-		CHECK(at(0.9f, 210 / 960.0f, true) && s.scale == 2);                    // right half of the value, then left
-		CHECK(at(0.3f, 210 / 960.0f, true) && s.scale == 1);
+		CHECK(at(0.9f, 470 / 960.0f, true) && s.scale == 2);                    // right half of the value, then left
+		CHECK(at(0.3f, 470 / 960.0f, true) && s.scale == 1);
 		CHECK(key(27)); key(40); CHECK(key(13)); shot("menu_controls.ppm");
 		key(13); shot("menu_controls_keys.ppm");                                // change keys, and back twice
 		for (int i = 0; i < 5; i++) key(40);
@@ -256,6 +300,55 @@ int main(int argc, char **argv)
 		c.reset_settings();
 		CHECK(draw_splash(pic, 1) && pic.w * 3 == pic.h * 4 && !draw_splash(pic, 3.1));
 		if (!dir.empty()) write_ppm(dir + "/splash.ppm", pic);
+	}
+	{
+		// the codes: a stand-in for the game's keypad reader (30B9E) and code screen (34B7D on)
+		using namespace codes;
+		struct game
+		{
+			entry e;
+			int before[2] = { -1, -1 }, buffer[3] = {}, busy = 0;
+			std::vector<int> got;
+			void frame(int key)
+			{
+				if (busy && !--busy) e.ready = true;
+				if (e.ready && key >= 0 && key != before[0] && key != before[1])
+				{
+					if (key < 10) { buffer[2] = buffer[1]; buffer[1] = buffer[0]; e.digit = buffer[0] = key; }
+					if (key == 11)
+					{
+						got.push_back(buffer[2] * 100 + buffer[1] * 10 + buffer[0]);
+						buffer[0] = buffer[1] = buffer[2] = e.digit = 0;
+						e.ready = false;
+						if (--e.left) busy = 22; else e.select = false;
+					}
+				}
+				before[1] = before[0]; before[0] = key;
+			}
+			void up() { e = { true, true, 5, 0 }; got.clear(); buffer[0] = buffer[1] = buffer[2] = 0; }
+		} g;
+		typist t;
+		std::vector<int> picks = read("529 937 7 937 1234 900");
+		CHECK((picks == std::vector<int>{ 529, 937 }) && write(picks) == "529 937" && read("").empty());
+		CHECK((typed(picks) == std::vector<int>{ 937, 847, 392, 529 }));
+		CHECK((typed({ 324 }) == std::vector<int>{ 244, 324 }));
+		CHECK(typed(read("529 864 878 937 373 244")).size() <= size_t(MOST));
+		for (auto &gr : GROUPS)
+			for (int i = 0; i < gr.count; i++)
+				CHECK(read(std::to_string(gr.items[i].code)).size() == 1 && gr.items[i].code < 1000);
+		auto play = [&](int n, bool other = false) { while (n--) g.frame(t.frame(g.e, picks, other)); };
+		play(500); CHECK(g.got.empty());                // no character select: nothing typed
+		g.up(); play(500); CHECK(g.got == typed(picks) && t.typed_all == 1 && t.gave_up == 0);
+		play(500); CHECK(g.got.size() == 4);            // once only
+		g.e.select = g.e.ready = false; play(100);
+		picks = { 244, 373, 246, 245, 937 };            // the same digit twice in a row, and all five
+		g.up(); play(600); CHECK(g.got == typed(picks) && g.got.size() == 5 && t.typed_all == 2);
+		g.e.select = g.e.ready = false; play(100);
+		g.up(); play(40); play(1, true); play(500); CHECK(g.got.size() < 2 && t.gave_up == 1);      // the player's own keys: theirs
+		g.e.select = g.e.ready = false; play(100);
+		g.up(); play(60); g.e.select = false; play(30); g.e.select = true; play(600); CHECK(g.got == typed(picks));   // a short break
+		g.e.select = g.e.ready = false; play(100);
+		picks.clear(); g.up(); play(500); CHECK(g.got.empty());
 	}
 	{
 		// touch: a 16:9 screen, places in window heights

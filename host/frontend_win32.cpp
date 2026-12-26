@@ -11,6 +11,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <windowsx.h>
+#include <dwmapi.h>
 
 namespace {
 
@@ -404,6 +405,32 @@ void frontend::show(const bitmap_rgb32 &pic)
 void frontend::post(bitmap_rgb32 &pic, zeus2_video::tween_ticket ticket, clock::time_point when, clock::duration half)
 {
 	g_pres.post(pic, ticket, when, half);
+}
+
+void frontend::post_later(bitmap_rgb32 &pic, uint64_t drawn, clock::time_point when, bool timed) { g_pres.post_later(pic, drawn, when, timed); }
+void frontend::settle() { g_pres.settle(); }
+
+void frontend::last_shown(bitmap_rgb32 &pic)
+{
+	std::lock_guard<std::mutex> lock(g_view_mx);
+	pic = g_view;
+}
+
+// the desktop's own timing, from dwmapi.dll; loaded by hand so nothing new is linked
+bool frontend::refresh(clock::time_point &at, double &period)
+{
+	static const auto get = [] {
+		HMODULE m = LoadLibraryExA("dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+		return m ? reinterpret_cast<HRESULT (WINAPI *)(HWND, DWM_TIMING_INFO *)>(reinterpret_cast<void *>(GetProcAddress(m, "DwmGetCompositionTimingInfo"))) : nullptr;
+	}();
+	DWM_TIMING_INFO t = {};
+	t.cbSize = sizeof t;
+	LARGE_INTEGER now, rate;
+	if (!get || FAILED(get(nullptr, &t)) || !t.qpcRefreshPeriod || !QueryPerformanceCounter(&now) || !QueryPerformanceFrequency(&rate))
+		return false;
+	period = double(t.qpcRefreshPeriod) / double(rate.QuadPart);
+	at = clock::now() - std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(double(int64_t(uint64_t(now.QuadPart) - t.qpcVBlank)) / double(rate.QuadPart)));
+	return true;
 }
 
 bool frontend::pump()

@@ -78,7 +78,7 @@ void dcs2_board::board_reset()
 
 void dcs2_board::power_on()
 {
-	m_time = 0;
+	// m_time runs on: the main board's clock does too when the game is started over
 	m_dac_at = m_sport0_at = NEVER;
 	m_reboot = false;
 	board_reset();
@@ -152,6 +152,10 @@ void dcs2_board::data_w(uint16_t data)
 	m_cpu->host_set_input(ADSP2101_IRQ2, ASSERT_LINE);
 	m_input_full = true;
 	m_irq_state &= ~0x0080;
+	// master volume: 55AA, then the volume with its complement
+	if (m_last_word == 0x55aa && (data >> 8) == (~data & 0xff))
+		master_volume = data >> 8;
+	m_last_word = data;
 	m_input = data;
 }
 

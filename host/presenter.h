@@ -4,6 +4,7 @@
 #pragma once
 
 #include "frontend.h"
+#include "title_text.h"
 
 #include <algorithm>
 #include <atomic>
@@ -50,18 +51,39 @@ struct presenter
 		std::lock_guard<std::mutex> lock(m_mx);
 		std::swap(m_next, pic);
 		m_ticket = ticket;
+		m_drawn = 0;
+		m_timed = true;
 		m_at = when;
 		m_half = half;
 		m_has = true;
 		m_cv.notify_all();
+	}
+	void post_later(bitmap_rgb32 &pic, uint64_t drawn, clock::time_point when, bool timed)
+	{
+		std::lock_guard<std::mutex> lock(m_mx);
+		std::swap(m_next, pic);
+		m_ticket = {};
+		m_drawn = drawn;
+		m_timed = timed;
+		m_at = when;
+		m_half = {};
+		m_has = true;
+		m_cv.notify_all();
+	}
+	void settle()
+	{
+		std::unique_lock<std::mutex> lock(m_mx);
+		if (m_thread.joinable())
+			m_cv.wait(lock, [this] { return (!m_has && !m_working) || m_quit; });
 	}
 
 private:
 	std::thread m_thread;
 	std::mutex m_mx, m_copy;    // m_copy: held while the chip is being read; taken inside m_mx
 	std::condition_variable m_cv;
-	bool m_has = false, m_quit = false;
-	bitmap_rgb32 m_next, m_pic, m_mid;
+	bool m_has = false, m_quit = false, m_working = false, m_timed = true;
+	uint64_t m_drawn = 0;       // the picture's number while it may still be being drawn
+	bitmap_rgb32 m_next, m_pic, m_mid, m_title;
 	zeus2_video::tween_ticket m_ticket;
 	clock::time_point m_at;
 	clock::duration m_half{};
@@ -82,9 +104,13 @@ private:
 			zeus2_video::tween_ticket t;
 			clock::time_point at;
 			clock::duration half;
+			uint64_t drawn;
+			bool timed;
 			std::unique_lock<std::mutex> copying(m_copy, std::defer_lock);
 			{
 				std::unique_lock<std::mutex> lock(m_mx);
+				m_working = false;
+				m_cv.notify_all();
 				m_cv.wait(lock, [this] { return m_has || m_quit; });
 				if (m_quit)
 					return;
@@ -92,9 +118,14 @@ private:
 				t = m_ticket;
 				at = m_at;
 				half = m_half;
+				drawn = m_drawn;
+				timed = m_timed;
 				m_has = false;
+				m_working = true;
 				copying.lock();
 			}
+			if (drawn && video)
+				video->wait_drawn(drawn);
 			if (t.ok && video)
 			{
 				if (m_mid.w != m_pic.w || m_mid.h != m_pic.h)
@@ -113,7 +144,10 @@ private:
 			if (copying)
 				copying.unlock();
 			at += half;     // always half a frame behind, so pausing in-betweens doesn't jolt
-			frontend::sleep_until(at);
+			if (drawn && title_text(m_pic, m_title))
+				std::swap(m_pic, m_title);
+			if (timed)
+				frontend::sleep_until(at);
 			put(m_pic);
 			shown++;
 		}

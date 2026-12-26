@@ -29,11 +29,13 @@
 //   --snap-from <n>   no snapshots before this frame
 //   --window          play in a window: keyboard, mouse and a gamepad (see README.md)
 //   --controls <file> key and pad bindings and sensitivity
-//   --volume <0-100>  live sound volume with --window and --sound (default 100; 0 is silent)
+//   --volume <0-200>  live sound volume with --window and --sound (default 100; 0 is silent)
 //   --settings <file> the options menu's settings (default with --window: <out>/settings.ini).
 //                     They go over --controls; options given here go over them
+//   --overlap       with --render-all: draw as the window does, beside the game's next frame
 //   --default-pacing original|smooth  frame pacing until the player picks one (default smooth)
 //   --no-splash       start without the Killers' Heaven screen
+//   --skip-test       start without the arcade board's own system test (the window does unless the options say otherwise)
 //   --fast <n>        with --window: run the first n frames at full speed, without sound
 //   --background      don't take the keyboard focus when the window opens
 //   --script <file>   scripted input for tests (format in controls.cpp)
@@ -47,14 +49,21 @@
 //   --sound <dir>     run the sound board with the player's the_grid.u2/.u3/.u4
 //   --no-sound        leave the sound board out again (after --sound; for the app's options.txt)
 //   --wav <file>      with --sound: record the sound to a WAV file (nothing is played)
+//   --raise-volume    set the game's own volume from the factory's 40 to 90 (the window does it once by itself)
+//   --dips-at <frame>,<hex>  change the DIP switches while it runs
 //   --log-sound       log the words passed between the game and the sound board
 
 #include "board.h"
 #include "controls.h"
+#include "cores.h"
 #include "audio_out.h"
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 #include "frontend.h"
 #include "menu.h"
 #include "title_text.h"
+#include "version.h"
 
 #ifdef ZEUS2_LIFTED_CPU
 #include "lifted_cpu.h"
@@ -65,6 +74,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <ctime>
 #include <string>
 
 namespace {
@@ -105,6 +115,51 @@ void write_wav(const std::string &path, const std::vector<int16_t> &s, int rate)
 
 }
 
+// the log, and on Android the system log too, where adb can read it
+#ifdef __ANDROID__
+extern "C" const char *SDL_AndroidGetExternalStoragePath(void);
+
+// The system's own log only goes back a few minutes. This one stays in the app's
+// folder on the shared storage (Android/data/<app>/files), this and the last megabyte.
+static void keep_note(const std::string &s)
+{
+	static FILE *f = [] {
+		const char *dir = SDL_AndroidGetExternalStoragePath();
+		if (!dir)
+			return static_cast<FILE *>(nullptr);
+		std::string path = std::string(dir) + "/log.txt";
+		FILE *old = fopen(path.c_str(), "r");
+		if (old)
+		{
+			fseek(old, 0, SEEK_END);
+			long size = ftell(old);
+			fclose(old);
+			if (size > 1000000)
+				rename(path.c_str(), (std::string(dir) + "/log-old.txt").c_str());
+		}
+		return fopen(path.c_str(), "a");
+	}();
+	if (!f)
+		return;
+	time_t now = time(nullptr);
+	char when[32] = "";
+	tm local = {};
+	if (localtime_r(&now, &local))
+		strftime(when, sizeof when, "%m-%d %H:%M:%S", &local);
+	fprintf(f, "%s %s\n", when, s.c_str());
+	fflush(f);
+}
+#endif
+
+static void sound_note(const std::string &s)
+{
+	fprintf(stderr, "%s\n", s.c_str());
+#ifdef __ANDROID__
+	__android_log_print(ANDROID_LOG_INFO, "GridSound", "%s", s.c_str());
+	keep_note(s);
+#endif
+}
+
 int host_main(int argc, char **argv)
 {
 	if (argc < 2)
@@ -115,9 +170,12 @@ int host_main(int argc, char **argv)
 	std::string images = argv[1], nvram, out, sound, wav, bindings, script;
 	std::string settings_file;
 	settings set;
-	bool splash = true, front = true, scale_given = false, volume_given = false;
+	bool splash = true, front = true, scale_given = false, volume_given = false, dips_given = false, raise_volume = false;
+	int dips_at = -1;
+	unsigned dips_to = 0xffff;
 	bool background = false;
 	int snap_from = 0, fast = 0;
+	bool skip_test = false;
 	std::string zcap;
 	std::vector<int> zcap_at;
 	controls ctl;
@@ -132,6 +190,11 @@ int host_main(int argc, char **argv)
 	std::vector<uint32_t> watch;
 	std::vector<int> ram_at;
 	int rescale_at = -1, rescale_to = 1;
+	int reset_at = -1;
+	bool overlap_test = false;
+	int solo_clock = 0;         // --solo-clock: for test runs without a settings file
+	std::vector<int> pick_codes;
+	std::string cores = use_fast_cores(render_pool::threads);     // before the board starts its drawing threads
 	board b;
 	for (int i = 2; i < argc; i++)
 	{
@@ -141,23 +204,27 @@ int host_main(int argc, char **argv)
 		else if (a == "--out") out = next();
 		else if (a == "--frames") frames = std::stoi(next());
 		else if (a == "--snap") snap = std::stoi(next());
-		else if (a == "--dips") b.in.dips = uint16_t(std::stoul(next(), nullptr, 16));
+		else if (a == "--dips") { b.in.dips = uint16_t(std::stoul(next(), nullptr, 16)); dips_given = true; }
 		else if (a == "--window") window = true;
 		else if (a == "--no-sound") sound.clear();
 		else if (a == "--log-io") b.log_io = true;
 		else if (a == "--sound") sound = next();
 		else if (a == "--render-threads") render_pool::threads = std::stoi(next());
 		else if (a == "--fast") fast = std::stoi(next());
+		else if (a == "--skip-test") skip_test = true;
 		else if (a == "--zcap") zcap = next();
 		else if (a == "--zcap-at") zcap_at.push_back(std::stoi(next()));
 		else if (a == "--snap-from") snap_from = std::stoi(next());
 		else if (a == "--controls") bindings = next();
 		else if (a == "--script") script = next();
-		else if (a == "--volume") { set.volume = std::clamp(std::stoi(next()), 0, 100); volume_given = true; }
+		else if (a == "--volume") { set.volume = std::clamp(std::stoi(next()), 0, settings::VOLUME_MAX); volume_given = true; }
 		else if (a == "--background") background = true;
 		else if (a == "--wav") wav = next();
+		else if (a == "--raise-volume") raise_volume = true;
+		else if (a == "--dips-at") { if (sscanf(next().c_str(), "%d,%x", &dips_at, &dips_to) != 2) dips_at = -1; }
 		else if (a == "--log-sound") b.dcs.log_io = true;
 		else if (a == "--peek") peeks.push_back(next());
+		else if (a == "--reset-game-at") reset_at = std::stoi(next());      // Options, Reset game, at frame n
 		else if (a == "--rescale-at") sscanf(next().c_str(), "%d,%d", &rescale_at, &rescale_to);
 		else if (a == "--ram-at") ram_at.push_back(std::stoi(next()));
 		else if (a == "--watch")
@@ -183,6 +250,9 @@ int host_main(int argc, char **argv)
 		}
 		else if (a == "--video") our_video = next() != "mame";
 		else if (a == "--scale") { set.scale = std::clamp(std::stoi(next()), 1, 8); scale_given = true; }
+		else if (a == "--overlap") overlap_test = true;
+		else if (a == "--solo-clock") solo_clock = std::stoi(next());
+		else if (a == "--codes") pick_codes = codes::read(next());
 		else if (a == "--flat-full") flat_full = true;
 		else if (a == "--text") sharp_text = next() != "original";
 		else if (a == "--mame-rules") mame_rules = true;
@@ -246,7 +316,71 @@ int host_main(int argc, char **argv)
 		if (!b.dcs.keep_live)
 			fprintf(stderr, "no sound device; playing without sound\n");
 	}
+	if (b.dcs.keep_live)
+		sound_note("sound device: " + audio.device());
+	if (!cores.empty())
+		sound_note(cores);
+	if (window)
+		sound_note(std::string("The Grid ") + GRID_VERSION + ", scale " + std::to_string(set.scale) + ", in-betweens " + (set.smooth ? "on" : "off") + ", run at 60 Hz " + (set.sixty ? "on" : "off")
+			+ ", ROM check at start " + (set.rom_check ? "on" : "off") + ", solo clock " + std::to_string(set.clock_frames()) + ", codes " + (set.codes.empty() ? "none" : codes::write(set.codes)));
+	bool test_skipped = false;
+	std::string arcade_noted;
+	if (skip_test || (window && !set.rom_check && fast))
+	{
+		if ((test_skipped = b.skip_system_test()))
+			fast = std::max(fast - board::SYSTEM_TEST_FRAMES, 0);
+		else
+			sound_note("the arcade board's own test can't be skipped in this version");
+	}
 	b.dcs.keep_samples = !wav.empty();
+	if (window && !dips_given)
+		b.in.dips = set.dips;
+	// loud enough for speakers, once; after that the game's own setting is the player's
+	if (window && !set.volume_raised)
+		raise_volume = true;
+	// It holds the cabinet's own Volume Up button, so the game does the rest itself.
+	int settled = 0, raising = 0, raised_at = -1;
+	auto raise = [&](int frame) {
+		if (!raise_volume)
+			return;
+		int now = b.operator_volume(!raising);
+		settled = now >= 0 ? settled + 1 : 0;
+		if (frame < fast + 100 || settled < 120 || (!raising && now < 40))
+			return;
+		// 40 is the factory's; in between, the game was closed while this was raising it.
+		// An older version noted it as done too early, so there it may be the player's own.
+		if (!raising && now > 40 && now < 90 && set.volume_tried)
+		{
+			raise_volume = false;
+			set.volume_raised = true;
+			return;
+		}
+		if (now < 90 && raising++ < 3600)
+		{
+			if (raising % 120 < 110)            // let go now and then: held since before the game was up, it is ignored
+				ctl.press_for(controls::VOLUP, 2);
+			return;
+		}
+		if (raised_at < 0)
+		{
+			raised_at = frame;
+			sound_note("arcade volume raised to " + std::to_string(now));
+		}
+		// give the game's last step time to settle, then save both at once: an app
+		// that is closed the hard way saves nothing any more
+		if (now >= 90 && frame < raised_at + 120)
+			return;
+		raise_volume = false;
+		if (!window || now < 90)
+			return;
+		if (!out.empty())
+			b.save_nvram(out);
+		sound_note("arcade volume saved");
+		set.volume_raised = true;
+		set.volume_tried = false;
+		if (!settings_file.empty())
+			set.save(settings_file, ctl);
+	};
 	b.reset();
 	if (frames < 0)
 		frames = window ? INT32_MAX : 600;
@@ -304,12 +438,16 @@ int host_main(int argc, char **argv)
 		if (window)
 			frontend::set_view(frontend::aspect(set.aspect), set.fullscreen);
 		audio.set_volume(set.live_volume());
+		if (window && !dips_given)
+			b.in.dips = set.dips;
 		if (!b.our_video())
 			return;
 		b.our_video()->set_lighting(lighting || (window && set.lighting));
 		b.our_video()->set_sharp_text(sharp_text || (window && set.game_text));
 		if (set.scale != b.our_video()->scale())
 		{
+			if (window)
+				frontend::settle();     // no picture may still wait for the old one
 			auto old = b.rescale_video(set.scale, render_pool::threads);
 			frontend::set_video(b.our_video());     // the old one goes after this
 		}
@@ -321,10 +459,55 @@ int host_main(int argc, char **argv)
 				b.our_video()->set_recording(false);
 		}
 	};
+	// Free Play, Blood and Difficulty are the arcade game's own settings: shown as the board has them
+	// (its test menu changes them too), and written back when changed here
+	int blood_running = set.blood_shown();
+	auto arcade_read = [&] {
+		int blood = b.adjusted(board::BLOOD), free = b.adjusted(board::FREE_PLAY);
+		if (!set.arcade_wanted && blood >= 0 && free >= 0)
+		{
+			set.blood = std::min(blood, 2);
+			set.free_play = free == 1;
+			set.difficulty = std::clamp(b.adjusted(board::DIFFICULTY), 0, 4) + 1;
+		}
+		blood_running = set.blood_shown();
+	};
+	auto arcade_write = [&] {
+		if (set.blood_shown() != blood_running)
+		{
+			b.blood_now(blood_running, set.blood_shown());
+			blood_running = set.blood_shown();
+		}
+		int blood = b.adjusted(board::BLOOD), free = b.adjusted(board::FREE_PLAY);
+		if (blood == set.blood && free == int(set.free_play) && b.adjusted(board::DIFFICULTY) == set.difficulty - 1)
+			return false;
+		set.arcade_wanted = !(b.adjust(board::BLOOD, set.blood) && b.adjust(board::FREE_PLAY, set.free_play) && b.adjust(board::DIFFICULTY, set.difficulty - 1));
+		return !set.arcade_wanted;
+	};
+	// the arcade game's save cleared and the game started over, as on a first start.
+	// The options stay: volume, Blood, Free Play and Difficulty go into the new save once it is set up.
+	const int start_up = fast;
+	auto start_over = [&](int frame) {
+		b.factory_reset();
+		b.dcs.live.clear();
+		fast = frame + start_up;
+		settled = raising = 0;
+		raised_at = -1;
+		raise_volume = window;
+		set.volume_raised = set.volume_tried = false;
+		set.arcade_wanted = true;
+		blood_running = 1;              // the factory's
+		if (!out.empty())
+			b.save_nvram(out);
+		if (!settings_file.empty())
+			set.save(settings_file, ctl);
+		sound_note("the arcade game's save was cleared, starting over");
+	};
 	// the options over the game, or the menu before it; false: leave the program
-	auto run_menu = [&](bool before, const bitmap_rgb32 &behind) {
+	auto run_menu = [&](bool before, const bitmap_rgb32 &behind, int frame) {
 		auto start = std::chrono::steady_clock::now();
 		bitmap_rgb32 pic;
+		arcade_read();
 		options.open(before);
 		for (;;)
 		{
@@ -348,23 +531,38 @@ int host_main(int argc, char **argv)
 			frontend::sleep_until(now + std::chrono::milliseconds(16));
 		}
 		apply();
+		if (options.reset_wanted && !leaving)
+			start_over(frame);
+		else if (arcade_write() && !out.empty())
+			b.save_nvram(out);
 		if (!settings_file.empty())
 			set.save(settings_file, ctl);
 		ctl.capture_wanted = options.clicked && !options.quit;
 		return !options.quit && !leaving;
 	};
 	// before the game, for a player only: a run with --frames starts at once
-	if (window && front && frames == INT32_MAX && !leaving && !run_menu(true, {}))
+	if (window && front && frames == INT32_MAX && !leaving && !run_menu(true, {}, 0))
 		leaving = true;
 	FILE *watched = watch.empty() || out.empty() ? nullptr : fopen((out + "/watch.txt").c_str(), "w");
-	int tween_frames = 0, tween_pause = 0, tween_paused = 0;
+	int tween_frames = 0, tween_pause = 0, tween_paused = 0, tween_wait = 57, tween_ran = 0;
 	bitmap_rgb32 half_pic, title_pic;
 
+	codes::typist codes_typist;
+	int codes_noted = 0, codes_gave_up = 0;
 	auto t0 = std::chrono::steady_clock::now();
 	bitmap_rgb32 bmp;
+	uint64_t drawn = 0;         // the number of a picture that may still be being drawn
+	// Run at 60 Hz: how far the game's clock is moved from its own time, and what a frame takes
+	double shift = 0, emulated = b.now(), frame_s = 1 / 57.135;
+	auto due = [&] { return t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(b.now() + shift)); };
 	int f = 0, late = 0;
+	bool open_test = options.test_wanted;       // from the menu before the game: once it is up
 	auto last = t0;
 	double slowest = 0, last_sound = 0;
+	double speed_sum = 0, speed_most = 0, speed_draw = 0;       // for the 10-second note
+	auto speed_from = t0;
+	int speed_f = 0, speed_late = 0;
+	std::string speed_worst;
 	for (; f < frames && !leaving; f++)
 	{
 		if (window)
@@ -381,15 +579,55 @@ int host_main(int argc, char **argv)
 		if (window && ctl.menu_wanted)
 		{
 			auto start = std::chrono::steady_clock::now();
-			if (!run_menu(false, bmp))
+			frontend::settle();
+			if (drawn)
+				frontend::last_shown(bmp);
+			if (!run_menu(false, bmp, f))
 				break;
 			ctl.frame(b.in);                    // nothing held from before the menu
+			open_test |= options.test_wanted;
 			tween_pause = 0;
 			if (tweening)
 				b.our_video()->set_auto_tween(true);
 			auto away = std::chrono::steady_clock::now() - start;
 			t0 += away;                         // the game's clock stood still
+			audio.pause();
 			last += away;
+		}
+		if (window || !pick_codes.empty())
+		{
+			const auto &picks = window && pick_codes.empty() ? set.codes : pick_codes;
+			const int key = codes_typist.frame(b.code_entry(), picks, b.in.keypad != 0);
+			if (key >= 0)
+				b.in.keypad = controls::keypad_bit(key);
+			if (int n = codes_typist.typed_all + codes_typist.gave_up; n != codes_noted)
+			{
+				codes_noted = n;
+				sound_note("codes " + codes::write(picks) + (codes_typist.gave_up != codes_gave_up ? ": gave up typing" : ": typed"));
+				codes_gave_up = codes_typist.gave_up;
+			}
+		}
+		b.solo_clock(solo_clock ? solo_clock : window ? set.clock_frames() : board::CLOCK_ARCADE);
+		if (open_test && f >= fast + 100)
+		{
+			ctl.press_for(controls::TEST, 8);
+			open_test = false;
+		}
+		if (f == reset_at)
+			start_over(f);
+		if (f == dips_at)
+			b.in.dips = uint16_t(dips_to);
+		raise(f);
+		// chosen before the arcade game had set up its battery RAM: once that is long done
+		if (window && set.arcade_wanted && f >= fast + 100 && f % 60 == 0 && b.adjusted(board::BLOOD) >= 0)
+		{
+			arcade_write();
+			b.blood_now(1, set.blood_shown());      // it started with the factory's
+			set.arcade_wanted = false;
+			if (!out.empty())
+				b.save_nvram(out);
+			if (!settings_file.empty())
+				set.save(settings_file, ctl);
 		}
 		if (f == rescale_at)
 		{
@@ -409,6 +647,34 @@ int host_main(int argc, char **argv)
 		}
 		slowest = std::max(slowest, std::chrono::duration<double>(std::chrono::steady_clock::now() - work).count());
 		b.capture_frame();
+		{
+			const double own = b.now() - emulated;
+			emulated = b.now();
+			frame_s = 1 / 57.135;
+			double speed = 1;
+			if (window && set.sixty && f >= fast && own > 0.015 && own < 0.020)
+			{
+				frame_s = 1 / 60.0;
+				shift += frame_s - own;
+				double period = 0;
+				std::chrono::steady_clock::time_point at;
+				// in step with a screen of about 60 Hz or a multiple: one frame for each refresh
+				// (or each second one), with the picture put up half way between two
+				if (frontend::refresh(at, period))
+				{
+					const double n = std::round(frame_s / period);
+					if (n >= 1 && std::abs(n * period / frame_s - 1) < 0.03)
+					{
+						shift += n * period - frame_s;
+						frame_s = n * period;
+						double phase = (std::chrono::duration<double>(due() - at).count() + frame_s / 2) / period;
+						shift += std::clamp((0.5 - (phase - std::floor(phase))) * period * 0.05, -0.0003, 0.0003);
+					}
+				}
+				speed = own / frame_s;
+			}
+			audio.set_speed(speed);
+		}
 		if (watched)
 		{
 			fprintf(watched, "%d", f + 1);
@@ -440,7 +706,21 @@ int host_main(int argc, char **argv)
 		if (want_snap || window || render_all)
 		{
 			auto t = std::chrono::steady_clock::now();
-			b.render(bmp);
+			// Frames without in-betweens are drawn beside the game's next one, so a frame
+			// takes as long as the slower of the two, not both together. Also while the
+			// in-betweens are paused: that is when the time is short
+			const bool later = b.our_video() && (!tweening || (window && tween_pause)) && (window ? !want_snap : overlap_test);
+			drawn = 0;
+			if (later)
+				drawn = b.render_later(bmp);
+			else
+			{
+				if (window && !tweening)
+					frontend::settle();
+				b.render(bmp);
+			}
+			if (later && want_snap)
+				b.our_video()->wait_drawn(drawn);
 			ms_draw = ms_since(t);
 			if (time_from >= 0 && f >= time_from)
 			{
@@ -477,12 +757,15 @@ int host_main(int argc, char **argv)
 		}
 		if (window)
 		{
-			auto shown_at = t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(b.now()));
-			bool title = title_text(bmp, title_pic);
+			auto shown_at = due();
+			const auto half = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(frame_s / 2));
+			bool title = !drawn && title_text(bmp, title_pic);
 			if (title)
 				ticket = {};        // the in-between picture would have the old text
-			if (tweening)
-				frontend::post(title ? title_pic : bmp, ticket, shown_at, std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(0.5 / 57.135)));
+			if (drawn)
+				frontend::post_later(bmp, drawn, shown_at + half, tweening || (set.sixty && f >= fast));
+			else if (tweening)
+				frontend::post(title ? title_pic : bmp, ticket, shown_at, half);
 			else
 				frontend::show(title ? title_pic : bmp);
 			auto t_msgs = std::chrono::steady_clock::now();
@@ -495,9 +778,46 @@ int host_main(int argc, char **argv)
 				audio.push(b.dcs.live);
 			ms_sound = ms_since(t_sound);
 			b.dcs.live.clear();
+			double ms_work = ms_game + ms_draw + ms_msgs + ms_sound;
+			speed_sum += ms_work;
+			speed_draw += ms_draw;
+			if (ms_work > speed_most)
+			{
+				char s[120];
+				snprintf(s, sizeof s, "game %.1f, picture %.1f, window %.1f, sound %.1f", ms_game, ms_draw, ms_msgs, ms_sound);
+				speed_worst = s;
+				speed_most = ms_work;
+			}
+			speed_late += ms_work > 1000 * frame_s;
+			if (f == fast)
+				sound_note("start-up done in " + std::to_string(int(ms_since(speed_from))) + " ms");
+			if (f >= fast && (f - fast) % 570 == 0)         // every 10 s
+			{
+				// the game's own settings as the board has them, when they change
+				int blood = b.adjusted(board::BLOOD), free = b.adjusted(board::FREE_PLAY);
+				std::string now = "the game's settings: blood " + (blood < 0 ? std::string("not set up yet") : std::to_string(blood) + " (0 none, 1 normal, 2 max)") +
+					", free play " + (free == 1 ? "on" : "off") + ", its own test at the start " + (test_skipped ? "skipped" : "run");
+				if (now != arcade_noted)
+					sound_note(arcade_noted = now);
+				if (b.dcs.keep_live && f > fast)
+					sound_note(audio.report() + ", master volume " + std::to_string(b.dcs.master_volume));
+				char s[400];
+				int n = f - speed_f;
+				if (f > fast)
+				{
+					snprintf(s, sizeof s, "speed: %.1f of %.1f frames a second, a frame's work %.1f ms (picture %.1f), drawing %.1f ms by %d threads, %d too long, the longest %.1f (%s), scale %d, in-betweens %s, paused %d times",
+						n * 1000 / ms_since(speed_from), 1 / frame_s, speed_sum / n, speed_draw / n,
+						b.our_video() ? b.our_video()->take_draw_ms() / n : 0.0, b.our_video() ? b.our_video()->threads() : 0, speed_late, speed_most, speed_worst.c_str(), set.scale, tweening ? "on" : "off", tween_paused);
+					sound_note(s);
+				}
+				speed_sum = speed_most = speed_draw = 0;
+				speed_late = 0;
+				speed_from = std::chrono::steady_clock::now();
+				speed_f = f;
+			}
 			// pace to the board's frame rate; after a stall, carry on from here
 			auto now = std::chrono::steady_clock::now();
-			auto want = t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(b.now()));
+			auto want = due();
 			// up to the first real-time frame (which also starts the sound device,
 			// 150 ms or so): may move the clock back as well as forward
 			if (f <= fast)
@@ -512,23 +832,32 @@ int host_main(int argc, char **argv)
 			else
 				frontend::sleep_until(want);
 			// falling behind (in-betweens double the drawing; busy scenes at
-			// --scale 2 and up): go without them for a second rather than slow the game
+			// --scale 2 and up): go without them for a second rather than slow the game,
+			// and longer each time they don't last, up to ten seconds
 			if (tweening && f > fast)
 			{
 				if (now > want + std::chrono::milliseconds(4))
 				{
 					if (!tween_pause)
+					{
 						b.our_video()->set_auto_tween(false);
-					tween_pause = 57;
+						tween_wait = tween_ran < 114 ? std::min(tween_wait * 2, 570) : 57;
+						tween_ran = 0;
+					}
+					tween_pause = std::max(tween_pause, tween_wait);
 					tween_paused++;
 				}
 				else if (tween_pause && !--tween_pause)
 					b.our_video()->set_auto_tween(true);
+				else if (!tween_pause)
+					tween_ran++;
 			}
 		}
 	}
 	if (watched)
 		fclose(watched);
+	if (drawn && !window)
+		b.our_video()->wait_drawn(drawn);
 	if (window)
 		frontend::close();
 	if (tweening)

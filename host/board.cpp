@@ -134,6 +134,9 @@ board::board()
 	m_ram0.assign(0x40000, 0);
 	m_ram1.assign(0x40000, 0);
 	m_iram.assign(0x200, 0);
+#ifdef ZEUS2_LIFTED_CPU
+	m_cpu->host_memory(m_ram0.data(), m_ram1.data(), m_iram.data());
+#endif
 	m_zpram.assign(0x20000, 0xffffffff);     // NVRAM DEFAULT_ALL_1
 	m_timekeeper.assign(0x8000, 0);
 	m_pic.configure(474, 2000, 99);   // set_upper(474), set_yearoffs(99), GAME year 2000
@@ -180,6 +183,93 @@ bool board::save_nvram(const std::string &dir)
 	return bool(a) && bool(b) && bool(c);
 }
 
+int board::operator_volume(bool settled) const
+{
+	// byte 1 the volume, 28 the sum of 0-26 (low byte), which the game leaves
+	// a step or two behind after Volume Up
+	int sum = 0;
+	for (int i = 0; i < 0x27; i++)
+		sum += m_timekeeper[i];
+	return !settled || (m_timekeeper[2] == 15 && ((sum - m_timekeeper[0x28]) & 0xff) <= 4) ? m_timekeeper[1] : -1;
+}
+
+// the game's own sum (A4A2CE): each byte with one bit set in it, the bit moving along
+static uint32_t adjustment_sum(const std::vector<uint8_t> &ram)
+{
+	uint32_t sum = 0;
+	for (int i = 0; i < 10; i++)
+		sum += ram[0x29 + i] | (1u << (i & 7));
+	return sum;
+}
+
+int board::adjusted(adjustment which) const
+{
+	uint32_t kept = 0;
+	for (int i = 0; i < 4; i++)
+		kept = kept << 8 | m_timekeeper[0x34 + i];
+	return kept == adjustment_sum(m_timekeeper) ? m_timekeeper[which] : -1;
+}
+
+bool board::adjust(adjustment which, int value)
+{
+	if (adjusted(which) < 0)
+		return false;
+	m_timekeeper[which] = uint8_t(value);
+	uint32_t sum = adjustment_sum(m_timekeeper);
+	for (int i = 0; i < 4; i++)
+		m_timekeeper[0x34 + i] = uint8_t(sum >> (24 - 8 * i));
+	return true;
+}
+
+void board::blood_now(int from, int to)
+{
+	// 0400 is set once the game runs, and 5003 is where its start-up (A49F46) put the level
+	if (m_ram0[0x400] == 1 && m_ram0[0x5003] == uint32_t(from))
+		m_ram0[0x5003] = uint32_t(to);
+}
+
+void board::solo_clock(int frames)
+{
+	uint32_t &now = m_ram0[0x5022];
+	if (now == uint32_t(frames) || (now != CLOCK_ARCADE && now != uint32_t(m_clock)))   // right already, or the last five seconds
+		return;
+	if (m_ram0[0x38efb] == 0x08600022 && m_ram0[0x38efc] == 0x15205022)     // LDI 34,R0; STI R0,(5022)
+		now = uint32_t(m_clock = frames);
+}
+
+codes::entry board::code_entry() const
+{
+	codes::entry e;
+	// v1.2's code screen (34B7D) and keypad reader (30BDE)
+	if (m_ram0[0x34b7d] != 0x62034c4c || m_ram0[0x34bbe] != 0x00034bca || m_ram0[0x30bde] != 0x086a0001 || m_ram0[0x400] != 1)
+		return e;
+	// The program's tasks: a list from 517E on; +3 is what a task is, +B its table.
+	bool screen = false, reader = false;
+	uint32_t at = m_ram0[0x517e];
+	for (int n = 0; at && at < 0x3fff0 && n < 256; at = m_ram0[at], n++)
+	{
+		screen |= m_ram0[at + 3] == 0x639;
+		reader |= m_ram0[at + 3] == 0x656 && m_ram0[at + 0xb] == 0x34bbe;
+	}
+	e.select = screen && int32_t(m_ram0[0x5006]) < 0;       // the fighter chosen, below 0 until then
+	e.ready = e.select && reader;
+	e.left = int(m_ram0[0xcf4d]);
+	e.digit = int(m_ram0[0xcf49]);
+	return e;
+}
+
+bool board::skip_system_test()
+{
+#ifdef ZEUS2_LIFTED_CPU
+	if (read(0xa49f16) == 0x086a0001 && read(0xa49f17) == 0x62a44680)       // LDI 1,AR2; CALL A44680
+	{
+		m_cpu->host_argument(0xa44680, 0);
+		return true;
+	}
+#endif
+	return false;
+}
+
 void board::reset()
 {
 	// midzeus_state::machine_reset: RAM gets the first 1 MB of maindata and the
@@ -207,6 +297,18 @@ void board::reset()
 	m_video->timers[1]->adjust(m_screen.time_until_vblank_start());
 	m_zint_at = m_zvs_stop_at = INFINITY;
 	m_zvs_start_at = now() + m_screen.time_until_vblank_start().s;
+}
+
+void board::factory_reset()
+{
+	std::fill(m_ram0.begin(), m_ram0.end(), 0);
+	std::fill(m_ram1.begin(), m_ram1.end(), 0);
+	std::fill(m_iram.begin(), m_iram.end(), 0);
+	std::fill(m_zpram.begin(), m_zpram.end(), 0xffffffff);      // as in board()
+	std::fill(m_timekeeper.begin(), m_timekeeper.end(), 0);
+	std::fill(m_pic.nvram.begin(), m_pic.nvram.end(), 0xff);
+	m_irq0_pulse = false;
+	reset();
 }
 
 // ---------------------------------------------------------------- Zeus 2 timing
@@ -479,6 +581,13 @@ uint32_t board::timekeeper_r(offs_t off)
 
 // ---------------------------------------------------------------- bus
 
+// now() stands still within a run, and with it the line counter and the timers
+bool board::steady(offs_t a) const
+{
+	return (a >= 0x880000 && a < 0x880080 && own_zeus()) || (a >= 0x808000 && a < 0x808080)
+		|| (a >= 0x990000 && a <= 0x990003 && !log_io);
+}
+
 uint32_t board::read(offs_t a)
 {
 	if (a < 0x040000) return m_ram0[a];
@@ -660,6 +769,13 @@ std::unique_ptr<zeus2_video> board::rescale_video(int scale, int threads)
 	fresh->take_over(*m_ours);
 	std::swap(fresh, m_ours);
 	return fresh;
+}
+
+uint64_t board::render_later(bitmap_rgb32 &bmp)
+{
+	if (bmp.w != m_ours->width() || bmp.h != m_ours->height())
+		bmp.resize(m_ours->width(), m_ours->height());
+	return m_ours->picture_later(bmp.data.data());
 }
 
 void board::render(bitmap_rgb32 &bmp)

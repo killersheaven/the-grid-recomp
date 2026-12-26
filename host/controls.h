@@ -44,6 +44,7 @@ public:
 	static constexpr int TAP = 255;         // a tap or first click on the window: skips the splash, nothing else
 	void key(int vk, bool down);
 	void mouse(int dx, int dy) { m_mx += dx; m_my += dy; }
+	void press_for(action a, int frames) { m_pulse[a] = frames; }   // a timed press, from the next frame on
 	void release_all() { m_keys.fill(false); m_mx = m_my = 0; fingers.release(); }
 	pad_state pad;
 	touch fingers;                          // the on-screen controls (touch.h)
@@ -71,6 +72,7 @@ public:
 	std::string bound(action a, bool gamepad) const;    // "w, up", or empty
 	void bind(action a, bool gamepad, int code);        // the only one for a; code < 0: none
 	static const char *name(action a);
+	static uint16_t keypad_bit(int key);                // 0-9, 10 for *, 11 for #
 
 	// the keypad overlay: opened by holding Back
 	bool overlay = false;

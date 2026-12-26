@@ -23,6 +23,9 @@ class zeus2_video
 public:
 	static constexpr uint32_t WAVE_BLOCKS = 1024 * 2048;            // 8 bytes each
 	static constexpr uint32_t FRAME_W = 512, FRAME_ROWS = 2048;     // colour and depth, native pixels
+	// Two more pictures after the chip's own rows, for the in-between ones. The chip's rows are
+	// all the game's: it keeps pictures and textures in the ones it doesn't show (800-1599)
+	static constexpr uint32_t ALL_ROWS = FRAME_ROWS + 800;
 
 	// everything a picture depends on
 	struct state
@@ -60,6 +63,15 @@ public:
 	int width() const { return FRAME_W * m_n; }
 	int height() const { return 400 * m_n; }
 	void picture(uint32_t *out);
+	// The same picture without waiting for it: the drawing goes on beside the game's next
+	// frame, and out is filled in when it is done. wait_drawn() with the number returned
+	// says when; until then out has to stay where it is.
+	uint64_t picture_later(uint32_t *out);
+	void wait_drawn(uint64_t seq);
+
+	// time spent drawing since the last call, in ms, alongside the game or not
+	double take_draw_ms();
+	int threads() const;
 
 	// start from a recorded state; the frame memory is native size
 	void load(const state &s, const uint32_t *wave, const uint32_t *color, const int32_t *depth);
@@ -173,7 +185,8 @@ private:
 	void draw_triangle(const op &o, int lo, int hi) const;
 	std::vector<std::vector<int>> m_bins;       // render thread: ops by band of rows
 	std::vector<int> m_used;
-	template <int Texels, bool Exact> void span(const material &m, uint32_t *color, int32_t *depth, int x0, int x1, const float *start, const float *dx, int rep) const;
+	template <int Texels, bool Blend, bool Lit> void span_fast(const material &m, uint32_t *color, int32_t *depth, int x0, int x1, const float *start, const float *dx) const;
+	template <int Texels, bool Exact> void span(const material &m, uint32_t *color, int32_t *depth, int x0, int x1, const float *start, const float *dx, int rep, int rows, size_t stride) const;
 
 	uint32_t *wave(uint32_t addr) { return &m_wave[2 * ((addr & 0x3ff) + ((addr >> 16) & 0x7ff) * 1024)]; }
 
@@ -197,14 +210,19 @@ private:
 		int row_lo = INT_MAX, row_hi = INT_MIN;     // native frame rows touched
 	};
 	batch m_build, m_job;
+	struct copy_out { uint32_t *out = nullptr; uint32_t from = 0; bool on = false; };
+	copy_out m_copy;                            // for the render thread, after m_job (picture_later)
 	std::thread m_thread;
 	std::mutex m_mx;
 	std::condition_variable m_cv;
 	bool m_busy = false, m_quit = false;
+	double m_draw_ms = 0;                       // under m_mx
 	void render_loop();
-	void submit();          // hand the built batch to the render thread
+	void submit(const copy_out *copy = nullptr);    // hand the built batch to the render thread
+	void copy_shown(const copy_out &c, size_t y0, size_t y1) const;     // rows of the visible picture
 	void wait_idle();
 	void rows_used(int lo, int hi);
+	int rows_end(int y) const { return int(y < int(FRAME_ROWS) * m_n ? FRAME_ROWS : ALL_ROWS) * m_n; }   // of the chip's rows or of ours, whichever y is in
 	bool m_pal_new = true;
 	std::unique_ptr<pool> m_pool;
 };

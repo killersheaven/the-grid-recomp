@@ -25,6 +25,8 @@
 #include "dcs2.h"
 
 class tms320c3x_device;
+#include "codes.h"
+
 class zeus2_device;
 
 constexpr double CPU_CYCLES_PER_SEC = 60000000.0 / 2;   // 60 MHz, 2 clocks per cycle
@@ -77,12 +79,41 @@ public:
 
 	bool load(const std::string &image_dir, const std::string &nvram_dir);
 	bool save_nvram(const std::string &dir);
+	// The operator's volume in the battery RAM (test menu, Volume Adjustment, 0-100;
+	// the factory's is 40), or -1 while the settings aren't filled in yet.
+	// The game writes their checksum some time after a change: settled false skips that.
+	int operator_volume(bool settled = true) const;
+	// Two of the settings under Game Adjustments in the arcade test menu, in battery RAM.
+	// The game checks a sum over all ten of them and goes back to the factory's when it is
+	// wrong, so both are written together, and only over a sum that is right.
+	enum adjustment { FREE_PLAY = 0x2b, DIFFICULTY = 0x2c, BLOOD = 0x32 };     // 0 or 1; 0 to 4; 0 none, 1 default, 2 max
+	int adjusted(adjustment which) const;                   // -1: not set up yet, or being written
+	bool adjust(adjustment which, int value);
+	// the blood level the running game took from there (and the DIP switch) when it started
+	void blood_now(int from, int to);
+	// Frames in one second of the solo match clock. The program sets 34 when a match starts
+	// (38EFB), takes any number from 30 to 60, and does the last five seconds in 55 itself.
+	// Call once per frame. With 34 this never writes anything.
+	static constexpr int CLOCK_ARCADE = 34;
+	void solo_clock(int frames);
+	// the keypad at the character select, read only
+	codes::entry code_entry() const;
+	// The game's start-up routine takes an argument: 1 runs the arcade board's system test
+	// (memory, ROM checksums, sound board) first, 0 goes straight on. The game itself always
+	// passes 1. False if this version's code isn't the one we know.
+	bool skip_system_test();
+	static constexpr int SYSTEM_TEST_FRAMES = 1342;
 	void reset();
+	// the board as it left the factory, switched on: battery RAM (high scores, players, the
+	// arcade test menu's settings) and work RAM cleared. The clocks run on.
+	void factory_reset();
 
 	// run until the next frame boundary; false on a CPU fault
 	bool run_frame();
 	// copy the visible frame (MAME's screen_update) as 0x00RRGGBB
 	void render(bitmap_rgb32 &bmp);
+	// render() that comes back at once (zeus2_video::picture_later); our own chip only
+	uint64_t render_later(bitmap_rgb32 &bmp);
 	// draw with our own Zeus 2 chip (runtime/zeus2_video.h) at scale x 512x400;
 	// the MAME-derived chip then keeps only registers, timing and reads
 	void use_our_video(int scale, int threads, bool flat_native);
@@ -92,6 +123,7 @@ public:
 
 	// c3x_bus
 	uint32_t read(offs_t addr) override;
+	bool steady(offs_t a) const override;
 	void write(offs_t addr, uint32_t data) override;
 
 	tms320c3x_device &cpu() { return *m_cpu; }
@@ -141,6 +173,7 @@ private:
 	std::unique_ptr<zeus2_device> m_video;
 	std::unique_ptr<zeus2_video> m_ours;
 
+	int m_clock = CLOCK_ARCADE;         // what solo_clock() last left there
 	std::vector<uint32_t> m_ram0, m_ram1, m_iram;
 	std::vector<uint32_t> m_maindata, m_bankeddata;
 	std::vector<uint32_t> m_zpram;

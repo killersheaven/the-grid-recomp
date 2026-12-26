@@ -1,4 +1,5 @@
 #include "menu.h"
+#include "version.h"
 #include "frontend.h"
 #include "splash_kit.h"
 #include "splash_png.h"
@@ -109,7 +110,7 @@ void nudge(float &v, int dir, float step, float lo, float hi)
 	v = std::clamp(std::round((v + dir * step) / step) * step, lo, hi);
 }
 
-const char *const TITLES[] = { "", "OPTIONS", "STICKS AND MOUSE", "KEYBOARD AND MOUSE BUTTONS", "GAMEPAD BUTTONS", "CONTROLS", "CREDITS" };
+const char *const TITLES[] = { "", "OPTIONS", "DIP SWITCHES", "STICKS AND MOUSE", "KEYBOARD AND MOUSE BUTTONS", "GAMEPAD BUTTONS", "CONTROLS", "CREDITS", "RESET GAME", "CODES" };
 const char *const ACTIONS[controls::COUNT] = { "", "MOVE FORWARD", "MOVE BACK", "MOVE LEFT", "MOVE RIGHT", "HALF STICK",
 	"FIRE (TRIGGER)", "JUMP (THUMB)", "SUPERMOVE", "START", "COIN", "KEYPAD 0", "KEYPAD 1", "KEYPAD 2", "KEYPAD 3", "KEYPAD 4",
 	"KEYPAD 5", "KEYPAD 6", "KEYPAD 7", "KEYPAD 8", "KEYPAD 9", "KEYPAD *", "KEYPAD #", "TEST SWITCH", "SERVICE", "CABINET VOLUME UP",
@@ -144,19 +145,37 @@ bool settings::load(const std::string &path, controls &ctl)
 		bool num = !v.empty() && !*end, ok = true;
 		if (k == "scale" && num) scale = int(std::clamp(i, 1L, 4L));
 		else if (k == "sound_enabled" && num) sound_enabled = i != 0;
-		else if (k == "volume" && num) volume = int(std::clamp(i, 0L, 100L));
+		else if (k == "volume" && num) volume = int(std::clamp(i, 0L, long(VOLUME_MAX)));
 		else if (k == "game_text" && (v == "sharp" || v == "original")) game_text = v == "sharp";
 		else if (k == "lighting" && num) lighting = i != 0;
+		else if (k == "blood" && num) blood = int(std::clamp(i, 0L, 2L));
+		else if (k == "rom_check" && num) rom_check = i != 0;
+		else if (k == "free_play" && num) free_play = i != 0;
+		else if (k == "difficulty" && num) difficulty = int(std::clamp(i, 1L, 5L));
+		else if (k == "solo_clock" && (v == "arcade" || v == "slower" || v == "real")) solo_clock = v == "slower" ? 1 : v == "real" ? 2 : 0;
+		else if (k == "codes") codes = codes::read(v);
+		else if (k == "arcade_wanted" && num) arcade_wanted = i != 0;
+		else if (k == "volume_saved" && num) volume_raised = i != 0;
+		else if (k == "volume_raised" && num) volume_tried = i != 0;
+		else if (k == "dips" && v.size() == 4 && v.find_first_not_of("0123456789abcdef") == std::string::npos) dips = uint16_t(strtoul(v.c_str(), nullptr, 16));
 		else if (k == "title_text") { /* Legacy setting is obsolete; the earned credit stays enabled. */ }
 		else if (k == "fullscreen" && num) fullscreen = i != 0;
 		else if (k == "aspect" && (v == "4:3" || v == "stretch" || v == "square"))
 			aspect = v == "4:3" ? frontend::ASPECT_43 : v == "stretch" ? frontend::ASPECT_STRETCH : frontend::ASPECT_SQUARE;
 		else if (k == "pacing" && (v == "original" || v == "smooth")) smooth = v == "smooth";
+		else if (k == "run_at_60" && num) sixty = i != 0;
 		else ok = ctl.set(k, v);
 		if (!ok)
 			fprintf(stderr, "%s line %d not understood, skipped: %s\n", path.c_str(), n, line.c_str());
 	}
 	return true;
+}
+
+static std::string hex4(unsigned v)
+{
+	char s[8];
+	snprintf(s, sizeof s, "%04x", v & 0xffff);
+	return s;
 }
 
 bool settings::save(const std::string &path, const controls &ctl) const
@@ -168,6 +187,12 @@ bool settings::save(const std::string &path, const controls &ctl) const
 			"# aspect: 4:3, stretch or square; pacing: original or smooth; key and pad names as in host/controls.cpp\n"
 			"scale = " << scale << "\naspect = " << (aspect == frontend::ASPECT_43 ? "4:3" : aspect == frontend::ASPECT_STRETCH ? "stretch" : "square")
 			<< "\nfullscreen = " << int(fullscreen) << "\npacing = " << (smooth ? "smooth" : "original") << "\nvolume = " << volume << "\nsound_enabled = " << int(sound_enabled)
+			<< "\ndips = " << hex4(dips) << "\nvolume_saved = " << int(volume_raised)
+			<< "\nblood = " << blood << "\nfree_play = " << int(free_play) << "\ndifficulty = " << difficulty
+			<< "\nsolo_clock = " << (solo_clock == 1 ? "slower" : solo_clock == 2 ? "real" : "arcade") << "\ncodes = " << codes::write(codes)
+			<< "\narcade_wanted = " << int(arcade_wanted)
+			<< "\nrun_at_60 = " << int(sixty)
+			<< "\nrom_check = " << int(rom_check)
 			<< "\nlighting = " << int(lighting)
 			<< "\ngame_text = " << (game_text ? "sharp" : "original")
 			<< "\n"
@@ -188,7 +213,7 @@ bool settings::save(const std::string &path, const controls &ctl) const
 
 // ---------------------------------------------------------------- splash
 
-// The shared Killers' Heaven splash (the hub's shared/splash-kit, SPEC.md there): splash_png.h
+// The shared Killers' Heaven splash (the same in every project): splash_png.h
 // is its 4:3 picture for this game, splash_kit.h its timing and PNG reader.
 bool draw_splash(bitmap_rgb32 &pic, double seconds)
 {
@@ -217,7 +242,7 @@ void menu::open(bool front)
 {
 	m_open = true;
 	m_front = front;
-	quit = clicked = false;
+	quit = clicked = test_wanted = reset_wanted = false;
 	m_ctl.menu_wanted = false;
 	m_ctl.overlay = false;
 	m_ctl.release_all();
@@ -240,13 +265,28 @@ void menu::back()
 		go(m_up, m_was[m_up]);
 }
 
-int menu::shown() const { return m_page == CARD || m_page == CREDITS ? 3 : m_page == FRONT ? 6 : 13; }
+int menu::shown() const { return m_page == CARD || m_page == CREDITS || m_page == RESET ? 3 : m_page == FRONT ? 6 : 13; }
 
 void menu::place(int i, int &y, int &h) const
 {
 	int n = int(m_rows.size());
 	h = m_page == FRONT ? 60 : 50;
-	y = m_page == FRONT ? 500 + i * 64 : m_page == CARD || m_page == CREDITS ? H - 84 - (n - i) * 50 : 136 + (i - m_first) * 52;
+	y = m_page == FRONT ? 500 + i * 64 : m_page == CARD || m_page == CREDITS || m_page == RESET ? H - 84 - (n - i) * 50 : 136 + (i - m_first) * 52;
+}
+
+// switches 2 to 6, as the manual names them
+static constexpr struct { uint16_t bits; const char *name; } COINAGE[] = {
+	{ 0x3e, "USA 1" }, { 0x38, "USA 2" }, { 0x3c, "USA 10" }, { 0x3a, "USA 14" }, { 0x36, "USA DC1" }, { 0x30, "USA DC2" }, { 0x32, "USA DC4" }, { 0x34, "USA DC5" },
+	{ 0x2e, "FRENCH ECA1" }, { 0x2c, "FRENCH ECA2" }, { 0x2a, "FRENCH ECA3" }, { 0x28, "FRENCH ECA4" }, { 0x26, "FRENCH ECA5" }, { 0x24, "FRENCH ECA6" }, { 0x22, "FRENCH ECA7" }, { 0x20, "FRENCH ECA8" },
+	{ 0x1e, "GERMAN 1" }, { 0x1c, "GERMAN 2" }, { 0x1a, "GERMAN 3" }, { 0x18, "GERMAN 4" }, { 0x16, "GERMAN 5" }, { 0x14, "GERMAN ECA1" }, { 0x12, "GERMAN ECA2" }, { 0x10, "GERMAN ECA3" },
+	{ 0x0e, "UK 1 ECA" }, { 0x0c, "UK 2 ECA" }, { 0x0a, "UK 3 ECA" }, { 0x08, "UK 4" }, { 0x06, "UK 5" }, { 0x04, "UK 6 ECA" }, { 0x02, "UK 7 ECA" }, { 0x00, "FREE PLAY" } };
+
+static std::string coinage(uint16_t dips)
+{
+	for (auto &c : COINAGE)
+		if (c.bits == (dips & 0x3e))
+			return c.name;
+	return "?";
 }
 
 void menu::go(page p, int at)
@@ -283,9 +323,29 @@ void menu::go(page p, int at)
 	}
 	else if (p == CREDITS)
 		add({ "BACK", nullptr, nullptr, [this] { back(); } });
+	else if (p == RESET)
+	{
+		add({ "NO, KEEP MY GAME", nullptr, nullptr, [this] { back(); } });
+		add({ "YES, RESET THE GAME", nullptr, nullptr, [this] { reset_wanted = true; m_open = false; }, "THIS CAN'T BE UNDONE." });
+	}
 	else if (p == MAIN)
 	{
 		add({ m_front ? "BACK" : "BACK TO THE GAME", nullptr, nullptr, [this] { back(); } });
+		add({ "FREE PLAY", [&s, on_off] { return on_off(s.free_play); }, [&s](int) { s.free_play = !s.free_play; }, nullptr,
+			"PLAY WITHOUT COINS. THE ARCADE GAME'S OWN SETTING." });
+		add({ "BLOOD", [&s] { return std::string(s.blood_shown() == 0 ? "NONE" : s.blood == 1 ? "NORMAL" : "MAX"); }, [&s](int d) {
+			s.blood = (s.blood_shown() + (d < 0 ? 2 : 1)) % 3;
+			if (s.blood)
+				s.dips |= 0x0100;           // the switch would hide it
+		}, nullptr, "THE ARCADE GAME'S OWN BLOOD LEVEL." });
+		add({ "GAME DIFFICULTY", [&s] {
+			static const char *const NAMES[] = { "1 (VERY EASY)", "2 (EASY)", "3 (MEDIUM)", "4 (HARD)", "5 (VERY HARD)" };
+			return std::string(NAMES[s.difficulty - 1]);
+		}, [&s](int d) { s.difficulty = std::clamp(s.difficulty + d, 1, 5); }, nullptr, "THE ARCADE GAME'S OWN SETTING: HOW MANY KNOCKOUTS WIN A LEVEL. FROM THE NEXT LEVEL." });
+		add({ "SOLO CLOCK", [&s] { return std::string(s.solo_clock == 1 ? "SLOWER" : s.solo_clock == 2 ? "REAL SECONDS" : "ARCADE"); },
+			[&s](int d) { s.solo_clock = std::clamp(s.solo_clock + d, 0, 2); }, nullptr,
+			"2:00 LASTS 73 SECONDS ON THE ARCADE CLOCK, 97 ON SLOWER, 120 ON REAL SECONDS." });
+		page_row("CODES", CODES, "KEYPAD CODES TYPED FOR YOU AT THE FIGHTER SELECT.");
 		add({ "INTERNAL RESOLUTION", [&s] { return number("%.0fX  (", s.scale) + number("%.0f", 512 * s.scale) + number("X%.0f)", 400 * s.scale); },
 			[&s](int d) { s.scale = std::clamp(s.scale + d, 1, 4); }, nullptr, "FINER 3D. GO LOWER IF THE GAME SLOWS DOWN." });
 		add({ "LIGHTING (TEST)", [&s, on_off] { return on_off(s.lighting); }, [&s](int) { s.lighting = !s.lighting; }, nullptr,
@@ -294,24 +354,54 @@ void menu::go(page p, int at)
 			[&s](int d) { s.aspect = (s.aspect + d + 3) % 3; }, nullptr, "4:3 IS THE CABINET'S MONITOR. SQUARE PIXELS: 512X400 AS DRAWN." });
 		if (m_window)
 			add({ "FULL SCREEN", [&s, on_off] { return on_off(s.fullscreen); }, [&s](int) { s.fullscreen = !s.fullscreen; }, nullptr, "F11 OR ALT + ENTER AT ANY TIME." });
-		add({ "FRAME PACING", [&s] { return std::string(s.smooth ? "SMOOTH (114 A SECOND)" : "ORIGINAL (57 A SECOND)"); },
+		add({ "FRAME PACING", [&s] { return std::string(s.smooth ? "SMOOTH" : "ORIGINAL") + (s.sixty ? s.smooth ? " (120 A SECOND)" : " (60 A SECOND)" : s.smooth ? " (114 A SECOND)" : " (57 A SECOND)"); },
 			[&s](int) { s.smooth = !s.smooth; }, nullptr, "THE GAME'S SPEED IS THE SAME. SMOOTH WANTS A 120 HZ SCREEN." });
+		add({ "RUN AT 60 HZ", [&s, on_off] { return on_off(s.sixty); }, [&s](int) { s.sixty = !s.sixty; }, nullptr,
+			"ON: EVEN MOTION ON A 60 HZ SCREEN, BUT GAME, TIMERS AND MUSIC ARE 5% FAST. OFF: THE CABINET'S 57.1." });
 		add({ "SOUND", [&s, on_off] { return on_off(s.sound_enabled); }, [&s](int) { s.sound_enabled = !s.sound_enabled; }, nullptr,
 			"MUTE OR RESTORE AUDIO WITHOUT CHANGING THE VOLUME." });
-		add({ "VOLUME", [&s] { return number("%.0f", s.volume); }, [&s](int d) { s.volume = std::clamp((s.volume + d * 5) / 5 * 5, 0, 100); }, nullptr });
+		add({ "VOLUME", [&s] { return number("%.0f", s.volume); }, [&s](int d) { s.volume = std::clamp((s.volume + d * 5) / 5 * 5, 0, settings::VOLUME_MAX); }, nullptr,
+			"100 IS THE ARCADE SOUND. HIGHER IS LOUDER" });
 		if (frontend::has_touch)
 			add({ "TOUCH CONTROLS", [&c] { return std::string(c.fingers.mode == touch::AUTO ? "AUTO" : c.fingers.mode == touch::ON ? "ALWAYS" : "OFF"); },
 				[&c](int d) { c.fingers.mode = (c.fingers.mode + d + 3) % 3; }, nullptr, "AUTO: HIDDEN WHILE A GAMEPAD IS USED. TOUCH THE SCREEN TO BRING THEM BACK." });
 		if (frontend::has_touch)
 			add({ "TOUCH LAYOUT", nullptr, nullptr, [this] { m_ctl.fingers.edit(true); m_editing = true; }, "MOVE AND RESIZE THE ON-SCREEN BUTTONS, AND SET HOW CLEAR THEY ARE." });
+		add({ "ROM CHECK AT START", [&s, on_off] { return on_off(s.rom_check); }, [&s](int) { s.rom_check = !s.rom_check; }, nullptr,
+			"ON: THE ARCADE BOARD TESTS ITS CHIPS FIRST, AS THE CABINET DOES. FROM THE NEXT START." });
+		page_row("DIP SWITCHES", DIPS, "THE ARCADE GAME'S OWN SETTINGS: VOLUME, COINS, DIFFICULTY AND MORE.");
 		page_row("STICKS AND MOUSE", STICKS, "DEAD ZONE, CURVE, SPEED AND THE 49-WAY STICK.");
 		page_row("GAMEPAD BUTTONS", PAD, "");
 		page_row("KEYBOARD AND MOUSE BUTTONS", KEYS, "");
 		add({ "GAME LETTERS", [&s] { return std::string(s.game_text ? "REDRAWN, SHARP" : "ORIGINAL"); },
 			[&s](int) { s.game_text = !s.game_text; }, nullptr, "ORIGINAL: THE GAME'S OWN LETTERS, UNCHANGED." });
-		add({ "RESET EVERYTHING", nullptr, nullptr, [this] { m_set = m_standard; m_ctl.reset_settings(); }, "ALL OPTIONS, STICKS AND BUTTONS BACK TO THE DEFAULTS." });
+		page_row("RESET GAME", RESET, "CLEARS THE ARCADE GAME'S SAVE. YOUR OPTIONS AND CONTROLS STAY. ASKS FIRST.");
+		add({ "RESET ALL OPTIONS", nullptr, nullptr, [this] { bool raised = m_set.volume_raised; m_set = m_standard; m_set.volume_raised = raised; m_ctl.reset_settings(); }, "ALL OPTIONS, STICKS AND BUTTONS BACK TO THE DEFAULTS." });
 		if (!m_front)
 			add({ "QUIT", nullptr, nullptr, [this] { quit = true; m_open = false; } });
+	}
+	else if (p == CODES)
+	{
+		for (const code_group &g : codes::GROUPS)
+			add({ g.label, [&s, &g] { int i = codes::picked(g, s.codes); return std::string(i < 0 ? "OFF" : g.items[i].name); },
+				[this, &s, &g](int d) { m_full = codes::change(g, s.codes, d) ? -1 : m_at; }, nullptr, g.hint });
+		add({ "ALL OFF", nullptr, nullptr, [this, &s] { s.codes.clear(); m_full = -1; } });
+		add({ "BACK", nullptr, nullptr, [this] { back(); } });
+	}
+	else if (p == DIPS)
+	{
+		// the test switch behind the coin door, and DS1 on the board (MAME's list, from the manual)
+		add({ "ARCADE TEST MENU", nullptr, nullptr, [this] { test_wanted = true; m_open = false; },
+			"STICK: CHOOSE. TRIGGER: OPEN. THE LOUDNESS IS UNDER VOLUME ADJUSTMENT." });
+		add({ "BLOOD SWITCH", [&s, on_off] { return on_off(s.dips & 0x0100); }, [&s](int) { s.dips ^= 0x0100; }, nullptr, "SWITCH 9 ON THE BOARD. OFF: NO BLOOD, WHATEVER THE BLOOD LEVEL IS." });
+		add({ "COINS SET BY", [&s] { return std::string(s.dips & 1 ? "THE SWITCHES HERE" : "THE ARCADE TEST MENU"); }, [&s](int) { s.dips ^= 1; }, nullptr, "SWITCH 1 ON THE BOARD." });
+		add({ "COINS AND CREDITS", [&s] { return coinage(s.dips); }, [&s](int d) {
+			int at = 0, n = int(std::size(COINAGE));
+			while (at < n - 1 && COINAGE[at].bits != (s.dips & 0x3e))
+				at++;
+			s.dips = uint16_t((s.dips & ~0x3e) | COINAGE[(at + d + n) % n].bits);
+		}, nullptr, "SWITCHES 2 TO 6. ONLY WHEN COINS ARE SET BY THE SWITCHES." });
+		add({ "BACK", nullptr, nullptr, [this] { back(); } });
 	}
 	else if (p == STICKS)
 	{
@@ -532,7 +622,7 @@ void menu::draw_front(bitmap_rgb32 &pic) const
 		}
 		middle(pic, y + 18, 5, m_rows[i].label, i == m_at ? WHITE : 0x161618);
 	}
-	middle(pic, H - 100, 2, "The Grid \xa9 2000 Midway Games Inc.", 0x202024);
+	middle(pic, H - 100, 2, "The Grid " GRID_VERSION "  \xa9 2000 Midway Games Inc.", 0x202024);
 	middle(pic, H - 72, 2, "A free fan project, not affiliated with or endorsed by the rights holders.", 0x202024);
 	middle(pic, H - 44, 2, "Requires your own copy of the game.", 0x202024);
 }
@@ -597,7 +687,7 @@ void menu::draw_credits(bitmap_rgb32 &pic) const
 		{ "Game Testers / Analysts", "Paulo Garcia, Brian Lebaron, Eddie Ferrier" },
 		{ "Cabinet Art", "Taaron Silverstein" },
 		{ "The Voice of the Host", "Herman Sanchez" } };
-	text(pic, 60, 140, 3, "THE GRID  \xa9 2000 MIDWAY GAMES INC.", GOLD);
+	text(pic, 60, 140, 3, "THE GRID " GRID_VERSION "  \xa9 2000 MIDWAY GAMES INC.", GOLD);
 	int y = 188;
 	for (auto &l : LINES)
 	{
@@ -622,6 +712,21 @@ void menu::draw_credits(bitmap_rgb32 &pic) const
 	text(pic, 60, y + 14, 2, "A free fan project, not affiliated with or endorsed by Midway, Warner Bros. or any rights holder.", GREY);
 }
 
+void menu::draw_reset(bitmap_rgb32 &pic) const
+{
+	static const char *const LINES[] = {
+		"The arcade game starts over as new. This clears:", "",
+		"    - high scores and saved players", "    - everything set in the arcade test menu", "    - the game you are playing now", "",
+		"These stay as they are:", "",
+		"    - all options here, Free Play and Blood too", "    - your controls and touch layout", "    - your ROM files" };
+	int y = 160;
+	for (const char *l : LINES)
+	{
+		text(pic, 60, y, 3, l, WHITE);
+		y += *l ? 46 : 20;
+	}
+}
+
 void menu::draw(bitmap_rgb32 &pic, const bitmap_rgb32 &behind)
 {
 	if (pic.w != W || pic.h != H)
@@ -640,11 +745,14 @@ void menu::draw(bitmap_rgb32 &pic, const bitmap_rgb32 &behind)
 	if (m_editing)
 		return;
 	text(pic, 60, 54, 5, TITLES[m_page], WHITE);
+	text(pic, W - 60 - width(GRID_VERSION, 3), 66, 3, GRID_VERSION, GREY);
 	box(pic, 60, 106, W - 120, 4, RED);
 	if (m_page == CARD)
 		draw_card(pic);
 	else if (m_page == CREDITS)
 		draw_credits(pic);
+	else if (m_page == RESET)
+		draw_reset(pic);
 	int n = int(m_rows.size()), show = std::min(shown(), n), y = 0, high = 0;
 	for (int i = m_first; i < m_first + show; i++)
 	{
@@ -690,7 +798,12 @@ void menu::draw(bitmap_rgb32 &pic, const bitmap_rgb32 &behind)
 			}
 		text(pic, x0 + 7 * d + 20, y0 + 42, 2, "The left stick now. Light squares: the game walks.", GREY);
 	}
-	const char *hint = m_waiting ? (m_page == PAD ? "BACK: LEAVE IT AS IT IS" : "ESC: LEAVE IT AS IT IS") : m_rows[m_at].hint;
+	if (m_page == CODES)
+	{
+		std::string used = "TYPED AT THE FIGHTER SELECT: " + std::to_string(codes::typed(m_set.codes).size()) + " OF 5. PICK YOUR FIGHTER AFTER THE LAST ONE.";
+		text(pic, W - 60 - width(used, 2), H - 110, 2, used, GREY);
+	}
+	const char *hint = m_page == CODES && m_full == m_at ? "NO ROOM: THE GAME TAKES FIVE CODES AT MOST. TURN ANOTHER ONE OFF FIRST." : m_waiting ? (m_page == PAD ? "BACK: LEAVE IT AS IT IS" : "ESC: LEAVE IT AS IT IS") : m_rows[m_at].hint;
 	text(pic, 60, H - 76, 2, hint, WHITE);
 	text(pic, 60, H - 42, 2, "ARROWS, D-PAD OR MOUSE: CHOOSE AND CHANGE     ENTER OR A: OK     ESC OR B: BACK", GREY);
 }

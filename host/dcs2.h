@@ -59,6 +59,7 @@ public:
 	bool keep_samples = false;
 	std::vector<int16_t> live;      // same, for a player to take and clear each frame
 	bool keep_live = false;
+	int master_volume = -1;         // as the game last sent it
 
 	bool log_io = false;
 	int log_unmapped = 16;
@@ -96,6 +97,7 @@ private:
 	uint8_t m_seed = 0;
 
 	bool m_halted = false, m_reboot = false;
+	uint16_t m_last_word = 0;               // 55AA: the next word is the master volume
 	uint16_t m_input = 0, m_output = 0, m_output_control = 0;
 	bool m_input_full = false, m_output_full = false;
 	uint16_t m_irq_state = 0x0080;          // 80 = input empty, 40 = output full

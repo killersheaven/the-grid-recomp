@@ -195,7 +195,7 @@ def main():
         python(tool("android", "build_apk.py"), mame, generated, "--roms", roms)
     print("\nDone in %d seconds. Start the game with:\n  %s" % (time.time() - t0, start))
     if a.android:
-        print("The app: %s\nREADME.md, \"Android\", says how to put it and the ROM files on your device."
+        print("The app, for your own devices only: %s\nStart it once, then copy the unzipped ROM files to Android/data/com.killersheaven.thegrid/files/."
               % os.path.join(REPO, "build-android", "thegrid.apk"))
 
 

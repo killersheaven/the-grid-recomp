@@ -6,7 +6,7 @@ text, drawn by us (grid_letters.py). Red: white letters, green: red letters, blu
 the red ones (128 is plain), and the strength of our line's shadow outside the letters.
 The game's own picture is not used here; the places of the words were measured from it.
 
-    make_title_text.py <folder with the DejaVu .ttf files>      (the hub's shared/splash-kit/fonts)
+    make_title_text.py <folder with the DejaVu .ttf files>
 
 Needs Pillow. To change our line, change OURS and run it again."""
 import io
