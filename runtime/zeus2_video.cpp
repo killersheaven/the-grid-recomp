@@ -58,10 +58,9 @@ uint32_t scale8(uint32_t c, uint32_t s)
 }
 uint32_t add_sat(uint32_t a, uint32_t b)
 {
-	uint32_t out = 0;
-	for (int sh = 0; sh < 24; sh += 8)
-		out |= std::min<uint32_t>(((a >> sh) & 0xff) + ((b >> sh) & 0xff), 0xff) << sh;
-	return out;
+	uint32_t rb = (a & 0xff00ff) + (b & 0xff00ff), g = (a & 0xff00) + (b & 0xff00);
+	uint32_t over_rb = rb & 0x1000100, over_g = g & 0x10000;    // a byte that ran over becomes ff
+	return ((rb | (over_rb - (over_rb >> 8))) & 0xff00ff) | ((g | (over_g - (over_g >> 8))) & 0xff00);
 }
 // frame memory keeps whatever 32 bits were written; a picture is 24-bit
 void copy_masked(const uint32_t *from, size_t n, uint32_t *to)
@@ -1163,17 +1162,25 @@ void zeus2_video::draw_triangle(const op &o, int lo, int hi) const
 		for (int i = 0; i < 5; i++)
 			start[i] = o.p[i] + o.dx[i] * fx + o.dy[i] * fy;
 		auto go = [&]<int T>() {
-			for (int sub = sub0; sub < sub1; sub++)
+			// the 2D layer's rows of one block are drawn together
+			for (int sub = sub0; sub < sub1; sub = rep > 1 ? sub1 : sub + 1)
 			{
 				size_t at = (size_t(o.row + y) * rep + sub) * w + size_t(o.col) * rep;
 				uint32_t *color = &m_color[at];
 				int32_t *depth = &m_depth[at];
 				if (rep > 1)
-					span<T, true>(m, color, depth, x0, x1, start, o.dx, rep);
+					span<T, true>(m, color, depth, x0, x1, start, o.dx, rep, sub1 - sub0, w);
 				else if (m_n == 1)
-					span<T, true>(m, color, depth, x0, x1, start, o.dx, 1);
+					span<T, true>(m, color, depth, x0, x1, start, o.dx, 1, 1, 0);
+				else if constexpr (T == BPP4 || T == BPP8 || T == BPP8_ALPHA || T == BPP8_TALL)
+				{
+					if (m.blend)
+						m.lit ? span_fast<T, true, true>(m, color, depth, x0, x1, start, o.dx) : span_fast<T, true, false>(m, color, depth, x0, x1, start, o.dx);
+					else
+						m.lit ? span_fast<T, false, true>(m, color, depth, x0, x1, start, o.dx) : span_fast<T, false, false>(m, color, depth, x0, x1, start, o.dx);
+				}
 				else
-					span<T, false>(m, color, depth, x0, x1, start, o.dx, 1);
+					span<T, false>(m, color, depth, x0, x1, start, o.dx, 1, 1, 0);
 			}
 		};
 		switch (m.texels)
@@ -1189,17 +1196,152 @@ void zeus2_video::draw_triangle(const op &o, int lo, int hi) const
 	}
 }
 
+// The 3D scenes' textured pixels at scale 2 and up, four at a time. It gives the
+// same picture as span() below, bit for bit (zeus2_replay --speed --ppm shows it),
+// in about half the time: a phone needs that to draw a busy fight in one frame.
+template <int T, bool Blend, bool Lit>
+void zeus2_video::span_fast(const material &m, uint32_t *color, int32_t *depth, int x0, int x1, const float *start, const float *dx) const
+{
+	typedef float f4 __attribute__((vector_size(16)));
+	typedef int32_t i4 __attribute__((vector_size(16)));
+	const uint8_t *const wave = reinterpret_cast<const uint8_t *>(m_wave.get());
+	const uint32_t *const pal = m_job.pals[m.pal].data();
+	// copies: the compiler can't tell that writing pixels leaves the material alone
+	const uint32_t base = m.texbase, tw = uint32_t(m.texwidth), transparent = m.transparent;
+	const uint32_t src_alpha = m.src_alpha, dst_alpha = m.dst_alpha;
+	const int32_t half = m.half, lowest = std::max(m.depth_floor, 0);
+	const bool test = m.depth_test, store = m.depth_write, far = m.depth_far;
+	const float s0 = start[0], s1 = start[1], s2 = start[2], s3 = start[3], s4 = start[4];
+	const float d0 = dx[0], d1 = dx[1], d2 = dx[2], d3 = dx[3], d4 = dx[4];
+	auto all = [](float f) { return f4{ f, f, f, f }; };
+	// where a texel's row and column start; the two add up to its place
+	auto row_at = [&](uint32_t y) -> uint32_t {
+		if constexpr (T == BPP8)
+			return (y / 2) * (tw * 2) + ((y & 1) << 2);
+		else if constexpr (T == BPP8_ALPHA)
+			return ((y / 2) * (tw * 2) + ((y & 1) << 1)) * 2;
+		else
+			return (y / 4) * (tw * 4) + ((y & 3) << 1);
+	};
+	auto col_at = [&](uint32_t x) -> uint32_t {
+		if constexpr (T == BPP4)
+			return ((x / 4) << 3) + ((x / 2) & 1);
+		else if constexpr (T == BPP8)
+			return ((x / 4) << 3) + (x & 3);
+		else if constexpr (T == BPP8_ALPHA)
+			return (((x / 2) << 2) + (x & 1)) * 2;
+		else
+			return ((x / 2) << 3) + (x & 1);
+	};
+	auto lanes = [](uint32_t c) { return uint64_t(c & 0xff) | (uint64_t((c >> 16) & 0xff) << 32); };
+	int last_x = -1, last_y = -1;       // neighbours often share their four texels
+	bool see_through = false;
+	uint64_t rb0 = 0, rb1 = 0, rb2 = 0, rb3 = 0;
+	uint32_t g0 = 0, g1 = 0, g2 = 0, g3 = 0;
+	uint32_t a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+	for (int x = x0; x < x1; x += 4)
+	{
+		int n = std::min(4, x1 - x);
+		float at = float(x - x0);
+		f4 k = { at, at + 1, at + 2, at + 3 };
+		i4 d = __builtin_convertvector(all(s0) + k * all(d0), i4);
+		unsigned todo = 0;
+		int32_t ds[4];
+		for (int i = 0; i < n; i++)
+		{
+			ds[i] = far ? 0xffffff : std::max(d[i], lowest);
+			todo |= unsigned(!(test && ds[i] > depth[x + i])) << i;
+		}
+		if (!todo)
+			continue;
+		f4 w = all(s3) + k * all(d3);
+		f4 inv = all(1.0f) / w;
+		i4 us = __builtin_convertvector((all(s1) + k * all(d1)) * inv, i4);
+		i4 vs = __builtin_convertvector((all(s2) + k * all(d2)) * inv, i4);
+		for (int i = 0; i < n; i++)
+		{
+			if (!(todo >> i & 1))
+				continue;
+			int32_t tu = us[i] - half, tv = vs[i] - half;
+			int xx = std::max(tu >> 8, 0), yy = std::max(tv >> 8, 0);
+			if (xx != last_x || yy != last_y)
+			{
+				last_x = xx;
+				last_y = yy;
+				uint32_t r0 = base + row_at(yy), r1 = base + row_at(yy + 1), c0 = col_at(xx), c1 = col_at(xx + 1);
+				uint32_t t0 = wave[(r0 + c0) & (WAVE_BYTES - 1)], t1 = wave[(r0 + c1) & (WAVE_BYTES - 1)];
+				uint32_t t2 = wave[(r1 + c0) & (WAVE_BYTES - 1)], t3 = wave[(r1 + c1) & (WAVE_BYTES - 1)];
+				if constexpr (T == BPP4)
+				{
+					int a = 4 * (xx & 1), b = 4 - a;
+					t0 = (t0 >> a) & 0xf;
+					t1 = (t1 >> b) & 0xf;
+					t2 = (t2 >> a) & 0xf;
+					t3 = (t3 >> b) & 0xf;
+				}
+				if constexpr (T == BPP8_ALPHA)      // the byte after each texel
+				{
+					a0 = wave[(r0 + c0 + 1) & (WAVE_BYTES - 1)];
+					a1 = wave[(r0 + c1 + 1) & (WAVE_BYTES - 1)];
+					a2 = wave[(r1 + c0 + 1) & (WAVE_BYTES - 1)];
+					a3 = wave[(r1 + c1 + 1) & (WAVE_BYTES - 1)];
+					see_through = !(a0 | a1 | a2 | a3);
+				}
+				else
+					see_through = t0 == transparent || t1 == transparent || t2 == transparent || t3 == transparent;
+				if (!see_through)
+				{
+					uint32_t p0 = pal[t0], p1 = pal[t1], p2 = pal[t2], p3 = pal[t3];
+					rb0 = lanes(p0); rb1 = lanes(p1); rb2 = lanes(p2); rb3 = lanes(p3);
+					g0 = (p0 >> 8) & 0xff; g1 = (p1 >> 8) & 0xff; g2 = (p2 >> 8) & 0xff; g3 = (p3 >> 8) & 0xff;
+				}
+			}
+			if (see_through)
+				continue;
+			// mix(): the same sum with its four weights worked out first
+			uint32_t fu = tu & 0xff, fv = tv & 0xff;
+			uint32_t w3 = fu * fv, w2 = (fv << 8) - w3, w1 = (fu << 8) - w3, w0 = 0x10000 - w1 - w2 - w3;
+			uint32_t alpha = 0;
+			if constexpr (T == BPP8_ALPHA)
+			{
+				alpha = (a0 * w0 + a1 * w1 + a2 * w2 + a3 * w3) >> 16;
+				if (!alpha)
+					continue;
+			}
+			uint64_t rb = (rb0 * w0 + rb1 * w1 + rb2 * w2 + rb3 * w3) >> 16;
+			uint32_t g = (g0 * w0 + g1 * w1 + g2 * w2 + g3 * w3) >> 16;
+			uint32_t c = uint32_t(rb & 0xff) | (uint32_t((rb >> 32) & 0xff) << 16) | (g << 8);
+			if constexpr (Lit)
+				c = brighten(c, uint32_t(std::max((s4 + k[i] * d4) / w[i], 0.0f)));
+			int X = x + i;
+			if constexpr (T == BPP8_ALPHA)
+				c = add_sat(scale8(c, alpha), scale8(color[X], 0x100 - alpha));
+			else if constexpr (Blend)
+			{
+				if (src_alpha == 0)
+					continue;
+				if (src_alpha != 0x100)
+					c = scale8(c, src_alpha);
+				c = add_sat(c, dst_alpha == 0x100 ? color[X] : scale8(color[X], dst_alpha));
+			}
+			color[X] = c;
+			if (store)
+				depth[X] = ds[i];
+		}
+	}
+}
+
 // Exact steps depth in whole units along the row, as the MAME-derived chip does,
 // so the two can be compared pixel by pixel. The error grows with the length of
 // the row, so higher resolutions work it out for every pixel instead.
 template <int T, bool Exact>
-void zeus2_video::span(const material &m, uint32_t *color, int32_t *depth, int x0, int x1, const float *start, const float *dx, int rep) const
+void zeus2_video::span(const material &m, uint32_t *color, int32_t *depth, int x0, int x1, const float *start, const float *dx, int rep, int rows, size_t stride) const
 {
 	const uint8_t *wave = reinterpret_cast<const uint8_t *>(m_wave.get());
 	const uint32_t *pal = m_job.pals[m.pal].data();
 	float z = start[0], u = start[1], v = start[2], w = start[3];
 	int32_t iz = int32_t(z), idz = int32_t(dx[0]);
-	auto put = [&](int x, uint32_t c, int32_t d) {
+	auto put = [&](size_t x, uint32_t c, int32_t d) {
 		if (m.blend)
 		{
 			if (m.src_alpha == 0)
@@ -1212,11 +1354,12 @@ void zeus2_video::span(const material &m, uint32_t *color, int32_t *depth, int x
 		if (m.depth_write)
 			depth[x] = d;
 	};
-	// with rep > 1 (the 2D layer at a higher scale) one sample covers rep pixels of the row
+	// with rep > 1 (the 2D layer at a higher scale) one sample covers rep pixels of `rows` rows
 	auto each = [&](int x, int32_t d, auto &&f) {
-		for (int X = x * rep, end = X + rep; X < end; X++)
-			if (!(m.depth_test && d > depth[X]))
-				f(X);
+		for (int r = 0; r < rows; r++)
+			for (size_t X = r * stride + size_t(x) * rep, end = X + rep; X < end; X++)
+				if (!(m.depth_test && d > depth[X]))
+					f(X);
 	};
 	for (int x = x0; x < x1; x++)
 	{
@@ -1243,7 +1386,7 @@ void zeus2_video::span(const material &m, uint32_t *color, int32_t *depth, int x
 		auto shade = [&](uint32_t c) { return m.lit ? brighten(c, bright) : c; };
 		if constexpr (T == SOLID)
 		{
-			each(x, d, [&](int X) { put(X, shade(m.solid), d); });
+			each(x, d, [&](size_t X) { put(X, shade(m.solid), d); });
 			continue;
 		}
 		float inv = 1.0f / cw;
@@ -1282,7 +1425,7 @@ void zeus2_video::span(const material &m, uint32_t *color, int32_t *depth, int x
 		if constexpr (T == RGB555)
 		{
 			uint32_t c = shade(rgb555(byte(yy, xx, 0) | byte(yy, xx, 1) << 8));
-			each(x, d, [&](int X) { color[X] = c; });
+			each(x, d, [&](size_t X) { color[X] = c; });
 			continue;
 		}
 		uint32_t t0 = texel(yy, xx), t1 = texel(yy, xx + 1), t2 = texel(yy + 1, xx), t3 = texel(yy + 1, xx + 1);
@@ -1293,7 +1436,7 @@ void zeus2_video::span(const material &m, uint32_t *color, int32_t *depth, int x
 			if (!a)
 				continue;
 			uint32_t c = scale8(shade(mix(pal[t0], pal[t1], pal[t2], pal[t3], fu, fv)), a);
-			each(x, d, [&](int X) {
+			each(x, d, [&](size_t X) {
 				color[X] = add_sat(c, scale8(color[X], 0x100 - a));
 				if (m.depth_write)
 					depth[X] = d;
@@ -1303,7 +1446,7 @@ void zeus2_video::span(const material &m, uint32_t *color, int32_t *depth, int x
 		if (t0 == m.transparent || t1 == m.transparent || t2 == m.transparent || t3 == m.transparent)
 			continue;
 		uint32_t c = shade(mix(pal[t0], pal[t1], pal[t2], pal[t3], fu, fv));
-		each(x, d, [&](int X) { put(X, c, d); });
+		each(x, d, [&](size_t X) { put(X, c, d); });
 	}
 }
 

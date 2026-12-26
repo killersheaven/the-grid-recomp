@@ -173,7 +173,8 @@ private:
 	void draw_triangle(const op &o, int lo, int hi) const;
 	std::vector<std::vector<int>> m_bins;       // render thread: ops by band of rows
 	std::vector<int> m_used;
-	template <int Texels, bool Exact> void span(const material &m, uint32_t *color, int32_t *depth, int x0, int x1, const float *start, const float *dx, int rep) const;
+	template <int Texels, bool Blend, bool Lit> void span_fast(const material &m, uint32_t *color, int32_t *depth, int x0, int x1, const float *start, const float *dx) const;
+	template <int Texels, bool Exact> void span(const material &m, uint32_t *color, int32_t *depth, int x0, int x1, const float *start, const float *dx, int rep, int rows, size_t stride) const;
 
 	uint32_t *wave(uint32_t addr) { return &m_wave[2 * ((addr & 0x3ff) + ((addr >> 16) & 0x7ff) * 1024)]; }
 
