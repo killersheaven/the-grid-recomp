@@ -95,6 +95,9 @@ public:
 	bool skip_system_test();
 	static constexpr int SYSTEM_TEST_FRAMES = 1342;
 	void reset();
+	// the board as it left the factory, switched on: battery RAM (high scores, players, the
+	// arcade test menu's settings) and work RAM cleared. The clocks run on.
+	void factory_reset();
 
 	// run until the next frame boundary; false on a CPU fault
 	bool run_frame();

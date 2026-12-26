@@ -269,6 +269,18 @@ void board::reset()
 	m_zvs_start_at = now() + m_screen.time_until_vblank_start().s;
 }
 
+void board::factory_reset()
+{
+	std::fill(m_ram0.begin(), m_ram0.end(), 0);
+	std::fill(m_ram1.begin(), m_ram1.end(), 0);
+	std::fill(m_iram.begin(), m_iram.end(), 0);
+	std::fill(m_zpram.begin(), m_zpram.end(), 0xffffffff);      // as in board()
+	std::fill(m_timekeeper.begin(), m_timekeeper.end(), 0);
+	std::fill(m_pic.nvram.begin(), m_pic.nvram.end(), 0xff);
+	m_irq0_pulse = false;
+	reset();
+}
+
 // ---------------------------------------------------------------- Zeus 2 timing
 
 // VSync start is reg 0x35's high half and vsync end reg 0x36's low half, in

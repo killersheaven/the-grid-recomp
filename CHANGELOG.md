@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.1-alpha-R14n (private test build)
+- Options has **Reset game**: after a second question it clears the arcade game's save (high scores, saved players, the arcade test menu's settings) and starts the game over as new. Options, controls, Free Play and Blood stay.
+- The version is on the front menu, at the top right of every options page and in the credits. "Reset everything" is now called "Reset all options", which is what it does.
+
 ## v0.1.1-alpha-R14m (private release candidate)
 - Preserve R14l runtime, label the title/menu R14m; desktop packages prepare from a player-owned ZIP, Android release review uses a separate ROM-free one-click setup. Candidate only; no publication or device validation implied.
 

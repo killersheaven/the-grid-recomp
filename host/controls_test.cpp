@@ -255,6 +255,14 @@ int main(int argc, char **argv)
 		key(38); key(38); key(13);                      // up from the top: quit, then reset everything
 		CHECK(s.dips == 0xffff && s.scale == 1 && s.sound_enabled && s.volume == settings::VOLUME_START && c.save() == controls().save());
 		key(40); CHECK(!key(13) && m.quit);
+		// Reset game asks first, No is the chosen row, and the options stay
+		s.scale = 3;
+		m.open(); key(38); key(38); key(38); CHECK(key(13)); shot("menu_reset.ppm");
+		CHECK(key(13) && !m.reset_wanted);
+		CHECK(key(13) && key(27) && !m.reset_wanted);
+		CHECK(key(13) && key(40)); CHECK(!key(13) && m.reset_wanted && !m.quit && s.scale == 3);
+		m.open(); CHECK(!m.reset_wanted); CHECK(!key(27));
+		s.scale = 1;
 		// the front menu, with keys, a gamepad and a pointer
 		m.open(true);
 		m.frame(now += 0.02); shot("menu_front.ppm");

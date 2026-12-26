@@ -188,6 +188,7 @@ int host_main(int argc, char **argv)
 	std::vector<uint32_t> watch;
 	std::vector<int> ram_at;
 	int rescale_at = -1, rescale_to = 1;
+	int reset_at = -1;
 	std::string cores = use_fast_cores(render_pool::threads);     // before the board starts its drawing threads
 	board b;
 	for (int i = 2; i < argc; i++)
@@ -218,6 +219,7 @@ int host_main(int argc, char **argv)
 		else if (a == "--dips-at") { if (sscanf(next().c_str(), "%d,%x", &dips_at, &dips_to) != 2) dips_at = -1; }
 		else if (a == "--log-sound") b.dcs.log_io = true;
 		else if (a == "--peek") peeks.push_back(next());
+		else if (a == "--reset-game-at") reset_at = std::stoi(next());      // Options, Reset game, at frame n
 		else if (a == "--rescale-at") sscanf(next().c_str(), "%d,%d", &rescale_at, &rescale_to);
 		else if (a == "--ram-at") ram_at.push_back(std::stoi(next()));
 		else if (a == "--watch")
@@ -468,8 +470,27 @@ int host_main(int argc, char **argv)
 		set.arcade_wanted = !(b.adjust(board::BLOOD, set.blood) && b.adjust(board::FREE_PLAY, set.free_play));
 		return !set.arcade_wanted;
 	};
+	// the arcade game's save cleared and the game started over, as on a first start.
+	// The options stay: volume, Blood and Free Play go into the new save once it is set up.
+	const int start_up = fast;
+	auto start_over = [&](int frame) {
+		b.factory_reset();
+		b.dcs.live.clear();
+		fast = frame + start_up;
+		settled = raising = 0;
+		raised_at = -1;
+		raise_volume = window;
+		set.volume_raised = set.volume_tried = false;
+		set.arcade_wanted = true;
+		blood_running = 1;              // the factory's
+		if (!out.empty())
+			b.save_nvram(out);
+		if (!settings_file.empty())
+			set.save(settings_file, ctl);
+		sound_note("the arcade game's save was cleared, starting over");
+	};
 	// the options over the game, or the menu before it; false: leave the program
-	auto run_menu = [&](bool before, const bitmap_rgb32 &behind) {
+	auto run_menu = [&](bool before, const bitmap_rgb32 &behind, int frame) {
 		auto start = std::chrono::steady_clock::now();
 		bitmap_rgb32 pic;
 		arcade_read();
@@ -496,7 +517,9 @@ int host_main(int argc, char **argv)
 			frontend::sleep_until(now + std::chrono::milliseconds(16));
 		}
 		apply();
-		if (arcade_write() && !out.empty())
+		if (options.reset_wanted && !leaving)
+			start_over(frame);
+		else if (arcade_write() && !out.empty())
 			b.save_nvram(out);
 		if (!settings_file.empty())
 			set.save(settings_file, ctl);
@@ -504,7 +527,7 @@ int host_main(int argc, char **argv)
 		return !options.quit && !leaving;
 	};
 	// before the game, for a player only: a run with --frames starts at once
-	if (window && front && frames == INT32_MAX && !leaving && !run_menu(true, {}))
+	if (window && front && frames == INT32_MAX && !leaving && !run_menu(true, {}, 0))
 		leaving = true;
 	FILE *watched = watch.empty() || out.empty() ? nullptr : fopen((out + "/watch.txt").c_str(), "w");
 	int tween_frames = 0, tween_pause = 0, tween_paused = 0;
@@ -536,7 +559,7 @@ int host_main(int argc, char **argv)
 		if (window && ctl.menu_wanted)
 		{
 			auto start = std::chrono::steady_clock::now();
-			if (!run_menu(false, bmp))
+			if (!run_menu(false, bmp, f))
 				break;
 			ctl.frame(b.in);                    // nothing held from before the menu
 			open_test |= options.test_wanted;
@@ -552,6 +575,8 @@ int host_main(int argc, char **argv)
 			ctl.press_for(controls::TEST, 8);
 			open_test = false;
 		}
+		if (f == reset_at)
+			start_over(f);
 		if (f == dips_at)
 			b.in.dips = uint16_t(dips_to);
 		raise(f);

@@ -57,10 +57,11 @@ public:
 	void draw(bitmap_rgb32 &pic, const bitmap_rgb32 &behind);
 	bool quit = false;          // "quit" was chosen
 	bool test_wanted = false;   // the arcade game's own test menu was chosen; the host takes it
+	bool reset_wanted = false;  // the arcade game's save is to be cleared and the game started over; the host does it
 	bool clicked = false;       // closed with the mouse, so it can go on aiming
 
 private:
-	enum page { FRONT, MAIN, DIPS, STICKS, KEYS, PAD, CARD, CREDITS, PAGES };
+	enum page { FRONT, MAIN, DIPS, STICKS, KEYS, PAD, CARD, CREDITS, RESET, PAGES };
 	struct row
 	{
 		std::string label;
@@ -77,6 +78,7 @@ private:
 	void draw_front(bitmap_rgb32 &pic) const;
 	void draw_card(bitmap_rgb32 &pic) const;
 	void draw_credits(bitmap_rgb32 &pic) const;
+	void draw_reset(bitmap_rgb32 &pic) const;
 
 	settings &m_set;
 	settings m_standard;

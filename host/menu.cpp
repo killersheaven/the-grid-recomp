@@ -1,4 +1,5 @@
 #include "menu.h"
+#include "version.h"
 #include "frontend.h"
 #include "splash_kit.h"
 #include "splash_png.h"
@@ -109,7 +110,7 @@ void nudge(float &v, int dir, float step, float lo, float hi)
 	v = std::clamp(std::round((v + dir * step) / step) * step, lo, hi);
 }
 
-const char *const TITLES[] = { "", "OPTIONS", "DIP SWITCHES", "STICKS AND MOUSE", "KEYBOARD AND MOUSE BUTTONS", "GAMEPAD BUTTONS", "CONTROLS", "CREDITS" };
+const char *const TITLES[] = { "", "OPTIONS", "DIP SWITCHES", "STICKS AND MOUSE", "KEYBOARD AND MOUSE BUTTONS", "GAMEPAD BUTTONS", "CONTROLS", "CREDITS", "RESET GAME" };
 const char *const ACTIONS[controls::COUNT] = { "", "MOVE FORWARD", "MOVE BACK", "MOVE LEFT", "MOVE RIGHT", "HALF STICK",
 	"FIRE (TRIGGER)", "JUMP (THUMB)", "SUPERMOVE", "START", "COIN", "KEYPAD 0", "KEYPAD 1", "KEYPAD 2", "KEYPAD 3", "KEYPAD 4",
 	"KEYPAD 5", "KEYPAD 6", "KEYPAD 7", "KEYPAD 8", "KEYPAD 9", "KEYPAD *", "KEYPAD #", "TEST SWITCH", "SERVICE", "CABINET VOLUME UP",
@@ -234,7 +235,7 @@ void menu::open(bool front)
 {
 	m_open = true;
 	m_front = front;
-	quit = clicked = test_wanted = false;
+	quit = clicked = test_wanted = reset_wanted = false;
 	m_ctl.menu_wanted = false;
 	m_ctl.overlay = false;
 	m_ctl.release_all();
@@ -257,13 +258,13 @@ void menu::back()
 		go(m_up, m_was[m_up]);
 }
 
-int menu::shown() const { return m_page == CARD || m_page == CREDITS ? 3 : m_page == FRONT ? 6 : 13; }
+int menu::shown() const { return m_page == CARD || m_page == CREDITS || m_page == RESET ? 3 : m_page == FRONT ? 6 : 13; }
 
 void menu::place(int i, int &y, int &h) const
 {
 	int n = int(m_rows.size());
 	h = m_page == FRONT ? 60 : 50;
-	y = m_page == FRONT ? 500 + i * 64 : m_page == CARD || m_page == CREDITS ? H - 84 - (n - i) * 50 : 136 + (i - m_first) * 52;
+	y = m_page == FRONT ? 500 + i * 64 : m_page == CARD || m_page == CREDITS || m_page == RESET ? H - 84 - (n - i) * 50 : 136 + (i - m_first) * 52;
 }
 
 // switches 2 to 6, as the manual names them
@@ -315,6 +316,11 @@ void menu::go(page p, int at)
 	}
 	else if (p == CREDITS)
 		add({ "BACK", nullptr, nullptr, [this] { back(); } });
+	else if (p == RESET)
+	{
+		add({ "NO, KEEP MY GAME", nullptr, nullptr, [this] { back(); } });
+		add({ "YES, RESET THE GAME", nullptr, nullptr, [this] { reset_wanted = true; m_open = false; }, "THIS CAN'T BE UNDONE." });
+	}
 	else if (p == MAIN)
 	{
 		add({ m_front ? "BACK" : "BACK TO THE GAME", nullptr, nullptr, [this] { back(); } });
@@ -352,7 +358,8 @@ void menu::go(page p, int at)
 		page_row("KEYBOARD AND MOUSE BUTTONS", KEYS, "");
 		add({ "GAME LETTERS", [&s] { return std::string(s.game_text ? "REDRAWN, SHARP" : "ORIGINAL"); },
 			[&s](int) { s.game_text = !s.game_text; }, nullptr, "ORIGINAL: THE GAME'S OWN LETTERS, UNCHANGED." });
-		add({ "RESET EVERYTHING", nullptr, nullptr, [this] { bool raised = m_set.volume_raised; m_set = m_standard; m_set.volume_raised = raised; m_ctl.reset_settings(); }, "ALL OPTIONS, STICKS AND BUTTONS BACK TO THE DEFAULTS." });
+		page_row("RESET GAME", RESET, "CLEARS THE ARCADE GAME'S SAVE. YOUR OPTIONS AND CONTROLS STAY. ASKS FIRST.");
+		add({ "RESET ALL OPTIONS", nullptr, nullptr, [this] { bool raised = m_set.volume_raised; m_set = m_standard; m_set.volume_raised = raised; m_ctl.reset_settings(); }, "ALL OPTIONS, STICKS AND BUTTONS BACK TO THE DEFAULTS." });
 		if (!m_front)
 			add({ "QUIT", nullptr, nullptr, [this] { quit = true; m_open = false; } });
 	}
@@ -590,7 +597,7 @@ void menu::draw_front(bitmap_rgb32 &pic) const
 		}
 		middle(pic, y + 18, 5, m_rows[i].label, i == m_at ? WHITE : 0x161618);
 	}
-	middle(pic, H - 100, 2, "The Grid R14m \xa9 2000 Midway Games Inc.", 0x202024);
+	middle(pic, H - 100, 2, "The Grid " GRID_VERSION "  \xa9 2000 Midway Games Inc.", 0x202024);
 	middle(pic, H - 72, 2, "A free fan project, not affiliated with or endorsed by the rights holders.", 0x202024);
 	middle(pic, H - 44, 2, "Requires your own copy of the game.", 0x202024);
 }
@@ -655,7 +662,7 @@ void menu::draw_credits(bitmap_rgb32 &pic) const
 		{ "Game Testers / Analysts", "Paulo Garcia, Brian Lebaron, Eddie Ferrier" },
 		{ "Cabinet Art", "Taaron Silverstein" },
 		{ "The Voice of the Host", "Herman Sanchez" } };
-	text(pic, 60, 140, 3, "THE GRID R14m  \xa9 2000 MIDWAY GAMES INC.", GOLD);
+	text(pic, 60, 140, 3, "THE GRID " GRID_VERSION "  \xa9 2000 MIDWAY GAMES INC.", GOLD);
 	int y = 188;
 	for (auto &l : LINES)
 	{
@@ -680,6 +687,21 @@ void menu::draw_credits(bitmap_rgb32 &pic) const
 	text(pic, 60, y + 14, 2, "A free fan project, not affiliated with or endorsed by Midway, Warner Bros. or any rights holder.", GREY);
 }
 
+void menu::draw_reset(bitmap_rgb32 &pic) const
+{
+	static const char *const LINES[] = {
+		"The arcade game starts over as new. This clears:", "",
+		"    - high scores and saved players", "    - everything set in the arcade test menu", "    - the game you are playing now", "",
+		"These stay as they are:", "",
+		"    - all options here, Free Play and Blood too", "    - your controls and touch layout", "    - your ROM files" };
+	int y = 160;
+	for (const char *l : LINES)
+	{
+		text(pic, 60, y, 3, l, WHITE);
+		y += *l ? 46 : 20;
+	}
+}
+
 void menu::draw(bitmap_rgb32 &pic, const bitmap_rgb32 &behind)
 {
 	if (pic.w != W || pic.h != H)
@@ -698,11 +720,14 @@ void menu::draw(bitmap_rgb32 &pic, const bitmap_rgb32 &behind)
 	if (m_editing)
 		return;
 	text(pic, 60, 54, 5, TITLES[m_page], WHITE);
+	text(pic, W - 60 - width(GRID_VERSION, 3), 66, 3, GRID_VERSION, GREY);
 	box(pic, 60, 106, W - 120, 4, RED);
 	if (m_page == CARD)
 		draw_card(pic);
 	else if (m_page == CREDITS)
 		draw_credits(pic);
+	else if (m_page == RESET)
+		draw_reset(pic);
 	int n = int(m_rows.size()), show = std::min(shown(), n), y = 0, high = 0;
 	for (int i = m_first; i < m_first + show; i++)
 	{

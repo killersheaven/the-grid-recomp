@@ -78,7 +78,7 @@ void dcs2_board::board_reset()
 
 void dcs2_board::power_on()
 {
-	m_time = 0;
+	// m_time runs on: the main board's clock does too when the game is started over
 	m_dac_at = m_sport0_at = NEVER;
 	m_reboot = false;
 	board_reset();
