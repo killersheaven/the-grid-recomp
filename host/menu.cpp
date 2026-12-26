@@ -590,7 +590,7 @@ void menu::draw_front(bitmap_rgb32 &pic) const
 		}
 		middle(pic, y + 18, 5, m_rows[i].label, i == m_at ? WHITE : 0x161618);
 	}
-	middle(pic, H - 100, 2, "The Grid \xa9 2000 Midway Games Inc.", 0x202024);
+	middle(pic, H - 100, 2, "The Grid R14m \xa9 2000 Midway Games Inc.", 0x202024);
 	middle(pic, H - 72, 2, "A free fan project, not affiliated with or endorsed by the rights holders.", 0x202024);
 	middle(pic, H - 44, 2, "Requires your own copy of the game.", 0x202024);
 }
@@ -655,7 +655,7 @@ void menu::draw_credits(bitmap_rgb32 &pic) const
 		{ "Game Testers / Analysts", "Paulo Garcia, Brian Lebaron, Eddie Ferrier" },
 		{ "Cabinet Art", "Taaron Silverstein" },
 		{ "The Voice of the Host", "Herman Sanchez" } };
-	text(pic, 60, 140, 3, "THE GRID  \xa9 2000 MIDWAY GAMES INC.", GOLD);
+	text(pic, 60, 140, 3, "THE GRID R14m  \xa9 2000 MIDWAY GAMES INC.", GOLD);
 	int y = 188;
 	for (auto &l : LINES)
 	{
