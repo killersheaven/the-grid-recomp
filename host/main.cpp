@@ -544,7 +544,7 @@ int host_main(int argc, char **argv)
 	if (window && front && frames == INT32_MAX && !leaving && !run_menu(true, {}, 0))
 		leaving = true;
 	FILE *watched = watch.empty() || out.empty() ? nullptr : fopen((out + "/watch.txt").c_str(), "w");
-	int tween_frames = 0, tween_pause = 0, tween_paused = 0;
+	int tween_frames = 0, tween_pause = 0, tween_paused = 0, tween_wait = 57, tween_ran = 0;
 	bitmap_rgb32 half_pic, title_pic;
 
 	codes::typist codes_typist;
@@ -707,8 +707,9 @@ int host_main(int argc, char **argv)
 		{
 			auto t = std::chrono::steady_clock::now();
 			// Frames without in-betweens are drawn beside the game's next one, so a frame
-			// takes as long as the slower of the two, not both together
-			const bool later = b.our_video() && !tweening && (window ? !want_snap : overlap_test);
+			// takes as long as the slower of the two, not both together. Also while the
+			// in-betweens are paused: that is when the time is short
+			const bool later = b.our_video() && (!tweening || (window && tween_pause)) && (window ? !want_snap : overlap_test);
 			drawn = 0;
 			if (later)
 				drawn = b.render_later(bmp);
@@ -762,7 +763,7 @@ int host_main(int argc, char **argv)
 			if (title)
 				ticket = {};        // the in-between picture would have the old text
 			if (drawn)
-				frontend::post_later(bmp, drawn, shown_at + half, set.sixty && f >= fast);
+				frontend::post_later(bmp, drawn, shown_at + half, tweening || (set.sixty && f >= fast));
 			else if (tweening)
 				frontend::post(title ? title_pic : bmp, ticket, shown_at, half);
 			else
@@ -831,18 +832,25 @@ int host_main(int argc, char **argv)
 			else
 				frontend::sleep_until(want);
 			// falling behind (in-betweens double the drawing; busy scenes at
-			// --scale 2 and up): go without them for a second rather than slow the game
+			// --scale 2 and up): go without them for a second rather than slow the game,
+			// and longer each time they don't last, up to ten seconds
 			if (tweening && f > fast)
 			{
 				if (now > want + std::chrono::milliseconds(4))
 				{
 					if (!tween_pause)
+					{
 						b.our_video()->set_auto_tween(false);
-					tween_pause = 57;
+						tween_wait = tween_ran < 114 ? std::min(tween_wait * 2, 570) : 57;
+						tween_ran = 0;
+					}
+					tween_pause = std::max(tween_pause, tween_wait);
 					tween_paused++;
 				}
 				else if (tween_pause && !--tween_pause)
 					b.our_video()->set_auto_tween(true);
+				else if (!tween_pause)
+					tween_ran++;
 			}
 		}
 	}

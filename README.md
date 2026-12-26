@@ -32,7 +32,7 @@ The builder validates all 13 files by size and CRC. Supply your own v1.2 folder 
 ## Known issues
 
 - On a phone or handheld, big explosions at 3x can still slow the game down and make the sound uneven. 2x was clean on a Retroid Pocket Nova; use 2x or 1x if fights slow down. How this version's changes to sound and 3x do on a real device is not known yet.
-- On Android, the title picture of the attract show has been seen garbled on one device. The game itself was not affected.
+- On Android, the title picture of the attract show had been seen garbled on one device. This version fixes a bug that could cause it; whether that was the cause is not confirmed.
 - Some textures and effects are drawn incorrectly. **Lighting (Test)** is unfinished and off to start with.
 - **Run at 60 Hz** (off to start with) gives even motion on a 60 Hz screen, but the game, its timers and its music run 5% fast.
 - Linked cabinets, other ROM revisions and most later arenas are untested. The Linux version is tested with stand-in video, sound and gamepad, not yet played by hand.
