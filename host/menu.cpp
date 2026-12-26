@@ -213,7 +213,7 @@ bool settings::save(const std::string &path, const controls &ctl) const
 
 // ---------------------------------------------------------------- splash
 
-// The shared Killers' Heaven splash (the hub's shared/splash-kit, SPEC.md there): splash_png.h
+// The shared Killers' Heaven splash (the same in every project): splash_png.h
 // is its 4:3 picture for this game, splash_kit.h its timing and PNG reader.
 bool draw_splash(bitmap_rgb32 &pic, double seconds)
 {

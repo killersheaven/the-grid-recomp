@@ -1,6 +1,8 @@
-# The Grid | v0.1.1-alpha-R14q candidate (HOLD)
+# The Grid | v0.1.1-alpha
 
-A Killers' Heaven project: static recompilation of Midway Zeus 2 arcade games, starting with **The Grid** (© 2000 Midway Games Inc.), so they run natively on PC from your own ROM set.
+A Killers' Heaven project: static recompilation of Midway Zeus 2 arcade games, starting with **The Grid** (© 2000 Midway Games Inc.), so they run natively on Windows, Linux and Android from your own ROM set.
+
+RECOMPILED BY KILLERS' HEAVEN, 2026
 
 Killers' Heaven is not affiliated with Midway, Warner Bros. or any rights holder. Game names are used only to identify the games this works with.
 
@@ -9,9 +11,13 @@ Killers' Heaven is not affiliated with Midway, Warner Bros. or any rights holder
 - Release notes: `CHANGELOG.md`
 - License: BSD-3-Clause (`LICENSE`), with third-party notices in `THIRD-PARTY-NOTICES.md`.
 
-## Development preview
+## Which download
 
-Port version **v0.1.1-alpha-R14q** supports the original **The Grid arcade v1.2 ROM revision**. Some textures and visual effects remain imperfect; this is an early alpha, with broader compatibility and other improvements planned. Current source includes the front menu, touch layout editor and earned Killers' Heaven title credit; original rights-holder credits are preserved.
+An early alpha for the original **The Grid arcade v1.2 ROM revision**. None of the downloads holds the game: you supply your own ZIP.
+
+- **Android (ARM64, Android 8 or newer):** install the APK, open it and choose your ZIP. The app makes the game on the device once; keep it open until it is done. Leave at least 1 GB free.
+- **Windows and Linux (x64):** unpack the setup kit and run `Setup-Grid.bat` or `sh setup-grid.sh`. It builds the game from your ZIP with your own compiler; the kit's `README.md` says what to install.
+- **This source:** see "Building it from your own ROMs".
 
 ### Required files
 
@@ -25,15 +31,22 @@ The builder validates all 13 files by size and CRC. Supply your own v1.2 folder 
 
 ## Known issues
 
-R14k recorded full speed at 2x on a NOVA in one nine-minute test; R14l adds an optional arcade ROM check and new-install volume 150. On the NOVA, R14l's sound and skipped ROM check are good, 2x is clean and 3x slows down on explosions. R14n adds Reset game; R14o draws beside the game to help 3x and adds **Options > Run at 60 Hz** (off by default: even motion on a 60 Hz screen, but the game, timers and music run 5% fast). Neither has been played on a device yet; use 1x if busy fights slow down. Sound and lighting remain device/test-specific. The game's own volume leaves the factory at 40 of 100, meant for a cabinet's amplifier, so the first start sets it to 90 once; after that it is yours to change under **Options > DIP Switches > Arcade Test Menu > Volume Adjustment**. Use **Options > Sound** to mute or restore playback without changing **Volume**. Sound defaults to on. The switch remembers your choice across sessions. Some textures and effects also render incorrectly. Please include the device, operating system, build revision and relevant log lines in reports. Leave out game files and saves.
+- On a phone or handheld, big explosions at 3x can still slow the game down and make the sound uneven. 2x was clean on a Retroid Pocket Nova; use 2x or 1x if fights slow down. How this version's changes to sound and 3x do on a real device is not known yet.
+- On Android, the title picture of the attract show has been seen garbled on one device. The game itself was not affected.
+- Some textures and effects are drawn incorrectly. **Lighting (Test)** is unfinished and off to start with.
+- **Run at 60 Hz** (off to start with) gives even motion on a 60 Hz screen, but the game, its timers and its music run 5% fast.
+- Linked cabinets, other ROM revisions and most later arenas are untested. The Linux version is tested with stand-in video, sound and gamepad, not yet played by hand.
+- The game's own volume leaves the factory at 40 of 100, meant for a cabinet's amplifier, so the first start sets it to 90 once. After that it is yours to change under **Options > DIP Switches > Arcade Test Menu > Volume Adjustment**. **Options > Sound** mutes without changing **Volume**.
+
+Please include the device, operating system, version and relevant `log.txt` lines in reports. Leave out game files and saves.
 
 ## Building it from your own ROMs
 
-`python -I tools/build_grid.py <your v1.2 ROM folder or .zip>` checks the files, lifts the game's code and builds the program, (build time varies by machine). It ends with the file that starts the game. `--android` builds the app too.
+`python -I tools/build_grid.py <your v1.2 ROM folder or .zip>` checks the files, lifts the game's code and builds the program, (build time varies by machine). It ends with the file that starts the game.
 
 It needs Python 3, g++ (Windows: MinGW-w64; Linux: also `libsdl2-dev` and `pkg-config`) and a few source files from MAME; if those aren't there, it prints the commands to get them. What it makes comes from your ROMs, so keep it to your own devices.
 
-## Playing (development build)
+## Playing
 
 The windowed build requests live sound after fast-forward. Our own Zeus 2 code runs the video chip, drawing and timing both (`--video mame` for MAME's, `--zeus-shadow` to check ours against it); MAME's ADSP-2100 core (BSD-3) runs the sound board's own program. The Windows waveOut backend targets a 70 ms queue. On exit the log lists stalls, sound gaps (the queue ran dry) and the least, average and most delay.
 
@@ -41,13 +54,7 @@ The windowed build requests live sound after fast-forward. Our own Zeus 2 code r
 
 **Linux:** the same build script makes `build-linux/zeus2host_lifted`, with a window, sound and gamepad through SDL2 (needs `libsdl2-dev` and `pkg-config`). Tested with SDL's stand-in video, sound and gamepad; not yet played by hand.
 
-**Android private legacy developer build only** (do not distribute this APK): the old PC-built app contains lifted code from your ROMs. The separate one-click R14q candidate instead verifies and prepares the player-owned ZIP on the device; never distribute the old derived-code APK.
-
-1. Build: `python -I tools/build_grid.py <roms> --android`, or only the app: `python -I tools/android/build_apk.py <mame_src> <generated_dir> --roms <rom_dir>` makes `build-android/thegrid.apk`. `--roms` (your unzipped v1.2 files, with the PC build made first) gives the app the game's logo as its icon; the pictures stay in `build-android/`. It needs CMake, Ninja, a JDK 17 and the Android SDK with an NDK; SDL2 is in `third_party/`. The app holds code made from your ROMs: keep it to your own devices.
-2. Install and start it once, so Android makes its folder: `adb install -r build-android/thegrid.apk`. It says which files are missing.
-3. Copy the unzipped v1.2 ROM files (`thegrid-12.u10` to `.u13`, `the_grid.u2` to `.u4`, `the_grid.u18` to `.u23`) straight into `Android/data/com.killersheaven.thegrid/files/`, over USB or with `adb push`. Start it again.
-
-The same folder holds `log.txt`, `save/` (settings, scores, PINs; saved when you leave the app) and, if you want them, `controls.txt` (`--controls` format) and `options.txt` (options from below, for example `--scale 2`). Removing the app deletes the folder. In-between pictures are on only for screens of 90 Hz or more. L2/R2 also work with a handheld's analog triggers turned off.
+**Android:** the release app keeps its `log.txt` and saves in its own storage; removing the app deletes them. `tools/android/build_apk.py` and `tools/build_grid.py --android` are an older way to build an app on a PC. That app has code made from your ROMs inside, so never share it. It has the same app id as the release app and can't be installed next to it.
 
 **Front menu:** after the splash the program opens on Start Game, Options, Controls, Credits and Quit. Keyboard, mouse, gamepad and touch (Android) all work. Esc, F1 or Start + Back opens the options over the game. `--no-menu` goes straight to the game, and so does any run with `--frames`.
 
@@ -71,6 +78,7 @@ Use the same folder for `--nvram` and `--out` to keep settings, scores and PINs.
 - **Codes** (Options > Codes) types the game's own keypad codes for you at the fighter select. Pick your fighter once they are in, about three seconds for five codes. Codes that changed nothing in our solo test (arenas, weapons, handicaps) aren't on the list; you can still type them yourself.
 - Up and down aim does nothing until free look is on, as on the cabinet: enter `373#` at the character select.
 - `--controls <file>` changes keys, buttons, sensitivity, dead zone and `invert_y`; the format is described in `host/controls.cpp`.
+- **Reset game** (Options) clears the arcade game's own save (scores, saved players, test menu settings) after a second question. **Reset all options** is separate.
 - `--volume <0-200>`, `--fast <frames>` (skip through the boot), `--script <file>` (scripted input for tests).
 - `--scale <1-8>`: finer 3D (text stays on the 512x400 grid). The window opens at the largest whole multiple of 512x400 that fits the screen (3x on a 2560x1600 laptop), in real pixels: pick that `--scale` to see it 1:1. Other sizes are smoothed, whole multiples are not. `--no-tween`: turn off the in-between pictures the window shows between the game's 57.1 frames a second (about 114 pictures a second with them).
 

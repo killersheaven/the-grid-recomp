@@ -2,7 +2,7 @@
 """Makes host/menu_font.h: the menu's letters, drawn from DejaVu Sans (free licence, see
 tools/menu/LICENSE-DejaVu.txt) as one grey PNG, read by splash_kit.h's PNG reader.
 
-    make_font.py <folder with the DejaVu .ttf files>      (the hub's shared/splash-kit/fonts)
+    make_font.py <folder with the DejaVu .ttf files>
 
 Rows of the picture: sizes 5, 3 and 2 of menu.cpp's text(), ASCII 32-126 and the (c) sign.
 Needs Pillow."""
