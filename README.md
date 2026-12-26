@@ -66,6 +66,7 @@ Use the same folder for `--nvram` and `--out` to keep settings, scores and PINs.
 | Test, service, volume | - | F2, F3, F4 / F5 |
 
 - On a touch screen, Options > Touch layout moves and resizes the on-screen buttons (0.6 to 2 times) and sets how clear they are. Drag a button to move it, tap it to resize it. The move stick can go on the right side; the left side aims then.
+- **The match clock is fast on purpose.** In single-player, 2:00 on the clock lasts about 73 real seconds, as on the arcade machine. The operator menu's "Multi Player Game Timer Speed" doesn't change that: it is only for linked cabinets. For an easier match, lower Game Difficulty: Options > DIP Switches > Arcade Test Menu (F2 on a PC keyboard) > Game Adjustments.
 - Up and down aim does nothing until free look is on, as on the cabinet: enter `373#` at the character select.
 - `--controls <file>` changes keys, buttons, sensitivity, dead zone and `invert_y`; the format is described in `host/controls.cpp`.
 - `--volume <0-200>`, `--fast <frames>` (skip through the boot), `--script <file>` (scripted input for tests).
