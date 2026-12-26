@@ -61,6 +61,10 @@ public:
 	int height() const { return 400 * m_n; }
 	void picture(uint32_t *out);
 
+	// time spent drawing since the last call, in ms, alongside the game or not
+	double take_draw_ms();
+	int threads() const;
+
 	// start from a recorded state; the frame memory is native size
 	void load(const state &s, const uint32_t *wave, const uint32_t *color, const int32_t *depth);
 
@@ -202,6 +206,7 @@ private:
 	std::mutex m_mx;
 	std::condition_variable m_cv;
 	bool m_busy = false, m_quit = false;
+	double m_draw_ms = 0;                       // under m_mx
 	void render_loop();
 	void submit();          // hand the built batch to the render thread
 	void wait_idle();

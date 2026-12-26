@@ -193,6 +193,41 @@ int board::operator_volume(bool settled) const
 	return !settled || (m_timekeeper[2] == 15 && ((sum - m_timekeeper[0x28]) & 0xff) <= 4) ? m_timekeeper[1] : -1;
 }
 
+// the game's own sum (A4A2CE): each byte with one bit set in it, the bit moving along
+static uint32_t adjustment_sum(const std::vector<uint8_t> &ram)
+{
+	uint32_t sum = 0;
+	for (int i = 0; i < 10; i++)
+		sum += ram[0x29 + i] | (1u << (i & 7));
+	return sum;
+}
+
+int board::adjusted(adjustment which) const
+{
+	uint32_t kept = 0;
+	for (int i = 0; i < 4; i++)
+		kept = kept << 8 | m_timekeeper[0x34 + i];
+	return kept == adjustment_sum(m_timekeeper) ? m_timekeeper[which] : -1;
+}
+
+bool board::adjust(adjustment which, int value)
+{
+	if (adjusted(which) < 0)
+		return false;
+	m_timekeeper[which] = uint8_t(value);
+	uint32_t sum = adjustment_sum(m_timekeeper);
+	for (int i = 0; i < 4; i++)
+		m_timekeeper[0x34 + i] = uint8_t(sum >> (24 - 8 * i));
+	return true;
+}
+
+void board::blood_now(int from, int to)
+{
+	// 0400 is set once the game runs, and 5003 is where its start-up (A49F46) put the level
+	if (m_ram0[0x400] == 1 && m_ram0[0x5003] == uint32_t(from))
+		m_ram0[0x5003] = uint32_t(to);
+}
+
 void board::reset()
 {
 	// midzeus_state::machine_reset: RAM gets the first 1 MB of maindata and the

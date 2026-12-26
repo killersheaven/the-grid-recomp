@@ -186,7 +186,7 @@ int host_main(int argc, char **argv)
 	std::vector<uint32_t> watch;
 	std::vector<int> ram_at;
 	int rescale_at = -1, rescale_to = 1;
-	std::string cores = use_fast_cores();     // before the board starts its drawing threads
+	std::string cores = use_fast_cores(render_pool::threads);     // before the board starts its drawing threads
 	board b;
 	for (int i = 2; i < argc; i++)
 	{
@@ -432,10 +432,35 @@ int host_main(int argc, char **argv)
 				b.our_video()->set_recording(false);
 		}
 	};
+	// Free Play and Blood are the arcade game's own settings: shown as the board has them
+	// (its test menu changes them too), and written back when changed here
+	int blood_running = set.blood_shown();
+	auto arcade_read = [&] {
+		int blood = b.adjusted(board::BLOOD), free = b.adjusted(board::FREE_PLAY);
+		if (!set.arcade_wanted && blood >= 0 && free >= 0)
+		{
+			set.blood = std::min(blood, 2);
+			set.free_play = free == 1;
+		}
+		blood_running = set.blood_shown();
+	};
+	auto arcade_write = [&] {
+		if (set.blood_shown() != blood_running)
+		{
+			b.blood_now(blood_running, set.blood_shown());
+			blood_running = set.blood_shown();
+		}
+		int blood = b.adjusted(board::BLOOD), free = b.adjusted(board::FREE_PLAY);
+		if (blood == set.blood && free == int(set.free_play))
+			return false;
+		set.arcade_wanted = !(b.adjust(board::BLOOD, set.blood) && b.adjust(board::FREE_PLAY, set.free_play));
+		return !set.arcade_wanted;
+	};
 	// the options over the game, or the menu before it; false: leave the program
 	auto run_menu = [&](bool before, const bitmap_rgb32 &behind) {
 		auto start = std::chrono::steady_clock::now();
 		bitmap_rgb32 pic;
+		arcade_read();
 		options.open(before);
 		for (;;)
 		{
@@ -459,6 +484,8 @@ int host_main(int argc, char **argv)
 			frontend::sleep_until(now + std::chrono::milliseconds(16));
 		}
 		apply();
+		if (arcade_write() && !out.empty())
+			b.save_nvram(out);
 		if (!settings_file.empty())
 			set.save(settings_file, ctl);
 		ctl.capture_wanted = options.clicked && !options.quit;
@@ -516,6 +543,17 @@ int host_main(int argc, char **argv)
 		if (f == dips_at)
 			b.in.dips = uint16_t(dips_to);
 		raise(f);
+		// chosen before the arcade game had set up its battery RAM: once that is long done
+		if (window && set.arcade_wanted && f >= fast + 100 && f % 60 == 0 && b.adjusted(board::BLOOD) >= 0)
+		{
+			arcade_write();
+			b.blood_now(1, set.blood_shown());      // it started with the factory's
+			set.arcade_wanted = false;
+			if (!out.empty())
+				b.save_nvram(out);
+			if (!settings_file.empty())
+				set.save(settings_file, ctl);
+		}
 		if (f == rescale_at)
 		{
 			set.scale = std::clamp(rescale_to, 1, 8);
@@ -641,8 +679,9 @@ int host_main(int argc, char **argv)
 				int n = f - speed_f;
 				if (f > fast)
 				{
-					snprintf(s, sizeof s, "speed: %.1f of 57.1 frames a second, a frame's work %.1f ms (picture %.1f), %d too long, the longest %.1f (%s), scale %d, in-betweens %s, paused %d times",
-						n * 1000 / ms_since(speed_from), speed_sum / n, speed_draw / n, speed_late, speed_most, speed_worst.c_str(), set.scale, tweening ? "on" : "off", tween_paused);
+					snprintf(s, sizeof s, "speed: %.1f of 57.1 frames a second, a frame's work %.1f ms (picture %.1f), drawing %.1f ms by %d threads, %d too long, the longest %.1f (%s), scale %d, in-betweens %s, paused %d times",
+						n * 1000 / ms_since(speed_from), speed_sum / n, speed_draw / n,
+						b.our_video() ? b.our_video()->take_draw_ms() / n : 0.0, b.our_video() ? b.our_video()->threads() : 0, speed_late, speed_most, speed_worst.c_str(), set.scale, tweening ? "on" : "off", tween_paused);
 					sound_note(s);
 				}
 				speed_sum = speed_most = speed_draw = 0;

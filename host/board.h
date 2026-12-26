@@ -81,6 +81,14 @@ public:
 	// the factory's is 40), or -1 while the settings aren't filled in yet.
 	// The game writes their checksum some time after a change: settled false skips that.
 	int operator_volume(bool settled = true) const;
+	// Two of the settings under Game Adjustments in the arcade test menu, in battery RAM.
+	// The game checks a sum over all ten of them and goes back to the factory's when it is
+	// wrong, so both are written together, and only over a sum that is right.
+	enum adjustment { FREE_PLAY = 0x2b, BLOOD = 0x32 };     // 0 or 1; 0 none, 1 default, 2 max
+	int adjusted(adjustment which) const;                   // -1: not set up yet, or being written
+	bool adjust(adjustment which, int value);
+	// the blood level the running game took from there (and the DIP switch) when it started
+	void blood_now(int from, int to);
 	void reset();
 
 	// run until the next frame boundary; false on a CPU fault

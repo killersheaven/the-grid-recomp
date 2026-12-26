@@ -14,7 +14,9 @@
 // Keeps this thread, and the ones it starts from now on, off the slowest kind of core
 // where at least four faster ones are left, and ahead of background work.
 // Says what it did; if the system refuses, everything stays as it was.
-inline std::string use_fast_cores()
+// `drawers` becomes the number of drawing threads: one for each fast core, as the game's
+// own thread mostly waits while they draw.
+inline std::string use_fast_cores(int &drawers)
 {
 	std::vector<long> speed;
 	for (int i = 0; i < 64; i++)
@@ -41,10 +43,12 @@ inline std::string use_fast_cores()
 			fast++;
 		}
 	bool kept = fast >= 4 && sched_setaffinity(0, sizeof set, &set) == 0;
+	if (kept)
+		drawers = std::min(fast, 6);
 	bool ahead = setpriority(PRIO_PROCESS, gettid(), -8) == 0;
 	return "cores: " + std::to_string(speed.size()) + ", of them " + std::to_string(fast) + " fast, "
 		+ (kept ? "using only those" : "using all") + (ahead ? ", higher priority" : "");
 }
 #else
-inline std::string use_fast_cores() { return ""; }
+inline std::string use_fast_cores(int &) { return ""; }
 #endif

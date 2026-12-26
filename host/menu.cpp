@@ -147,6 +147,9 @@ bool settings::load(const std::string &path, controls &ctl)
 		else if (k == "volume" && num) volume = int(std::clamp(i, 0L, long(VOLUME_MAX)));
 		else if (k == "game_text" && (v == "sharp" || v == "original")) game_text = v == "sharp";
 		else if (k == "lighting" && num) lighting = i != 0;
+		else if (k == "blood" && num) blood = int(std::clamp(i, 0L, 2L));
+		else if (k == "free_play" && num) free_play = i != 0;
+		else if (k == "arcade_wanted" && num) arcade_wanted = i != 0;
 		else if (k == "volume_saved" && num) volume_raised = i != 0;
 		else if (k == "volume_raised" && num) volume_tried = i != 0;
 		else if (k == "dips" && v.size() == 4 && v.find_first_not_of("0123456789abcdef") == std::string::npos) dips = uint16_t(strtoul(v.c_str(), nullptr, 16));
@@ -179,6 +182,7 @@ bool settings::save(const std::string &path, const controls &ctl) const
 			"scale = " << scale << "\naspect = " << (aspect == frontend::ASPECT_43 ? "4:3" : aspect == frontend::ASPECT_STRETCH ? "stretch" : "square")
 			<< "\nfullscreen = " << int(fullscreen) << "\npacing = " << (smooth ? "smooth" : "original") << "\nvolume = " << volume << "\nsound_enabled = " << int(sound_enabled)
 			<< "\ndips = " << hex4(dips) << "\nvolume_saved = " << int(volume_raised)
+			<< "\nblood = " << blood << "\nfree_play = " << int(free_play) << "\narcade_wanted = " << int(arcade_wanted)
 			<< "\nlighting = " << int(lighting)
 			<< "\ngame_text = " << (game_text ? "sharp" : "original")
 			<< "\n"
@@ -312,6 +316,13 @@ void menu::go(page p, int at)
 	else if (p == MAIN)
 	{
 		add({ m_front ? "BACK" : "BACK TO THE GAME", nullptr, nullptr, [this] { back(); } });
+		add({ "FREE PLAY", [&s, on_off] { return on_off(s.free_play); }, [&s](int) { s.free_play = !s.free_play; }, nullptr,
+			"PLAY WITHOUT COINS. THE ARCADE GAME'S OWN SETTING." });
+		add({ "BLOOD", [&s] { return std::string(s.blood_shown() == 0 ? "NONE" : s.blood == 1 ? "NORMAL" : "MAX"); }, [&s](int d) {
+			s.blood = (s.blood_shown() + (d < 0 ? 2 : 1)) % 3;
+			if (s.blood)
+				s.dips |= 0x0100;           // the switch would hide it
+		}, nullptr, "THE ARCADE GAME'S OWN BLOOD LEVEL." });
 		add({ "INTERNAL RESOLUTION", [&s] { return number("%.0fX  (", s.scale) + number("%.0f", 512 * s.scale) + number("X%.0f)", 400 * s.scale); },
 			[&s](int d) { s.scale = std::clamp(s.scale + d, 1, 4); }, nullptr, "FINER 3D. GO LOWER IF THE GAME SLOWS DOWN." });
 		add({ "LIGHTING (TEST)", [&s, on_off] { return on_off(s.lighting); }, [&s](int) { s.lighting = !s.lighting; }, nullptr,
@@ -346,7 +357,7 @@ void menu::go(page p, int at)
 		// the test switch behind the coin door, and DS1 on the board (MAME's list, from the manual)
 		add({ "ARCADE TEST MENU", nullptr, nullptr, [this] { test_wanted = true; m_open = false; },
 			"STICK: CHOOSE. TRIGGER: OPEN. THE LOUDNESS IS UNDER VOLUME ADJUSTMENT." });
-		add({ "BLOOD", [&s, on_off] { return on_off(s.dips & 0x0100); }, [&s](int) { s.dips ^= 0x0100; }, nullptr, "SWITCH 9 ON THE BOARD." });
+		add({ "BLOOD SWITCH", [&s, on_off] { return on_off(s.dips & 0x0100); }, [&s](int) { s.dips ^= 0x0100; }, nullptr, "SWITCH 9 ON THE BOARD. OFF: NO BLOOD, WHATEVER THE BLOOD LEVEL IS." });
 		add({ "COINS SET BY", [&s] { return std::string(s.dips & 1 ? "THE SWITCHES HERE" : "THE ARCADE TEST MENU"); }, [&s](int) { s.dips ^= 1; }, nullptr, "SWITCH 1 ON THE BOARD." });
 		add({ "COINS AND CREDITS", [&s] { return coinage(s.dips); }, [&s](int d) {
 			int at = 0, n = int(std::size(COINAGE));

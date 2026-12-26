@@ -145,6 +145,10 @@ int main(int argc, char **argv)
 		bitmap_rgb32 pic, none;
 		auto shot = [&](const char *n) { m.draw(pic, none); if (!dir.empty()) write_ppm(dir + "/" + n, pic); };
 		shot("menu_main.ppm");
+		tap(PAD_DOWN); tap(PAD_RIGHT); CHECK(s.free_play); tap(PAD_LEFT); CHECK(!s.free_play);
+		tap(PAD_DOWN); CHECK(s.blood_shown() == 1); tap(PAD_RIGHT); CHECK(s.blood_shown() == 2); shot("menu_blood.ppm");
+		tap(PAD_RIGHT); CHECK(s.blood_shown() == 0); tap(PAD_LEFT); CHECK(s.blood_shown() == 2); tap(PAD_LEFT);
+		s.dips = 0xfeff; CHECK(s.blood_shown() == 0); tap(PAD_RIGHT); CHECK(s.blood_shown() == 1 && s.dips == 0xffff);
 		tap(PAD_DOWN); tap(PAD_RIGHT); CHECK(s.scale == 2);
 		for (int i = 0; i < 9; i++) tap(PAD_RIGHT);
 		CHECK(s.scale == 4);
@@ -252,8 +256,8 @@ int main(int argc, char **argv)
 		m.open(true); CHECK(at(0.5f, 530 / 960.0f, false)); CHECK(!at(0.5f, 530 / 960.0f, true) && m.clicked && !m.quit);
 		at(0.5f, 530 / 960.0f, true); CHECK(!c.pointer.click);                  // no menu: the pointer is nobody's
 		m.open(true); CHECK(at(0.5f, 594 / 960.0f, true)); shot("menu_front_options.ppm");
-		CHECK(at(0.9f, 210 / 960.0f, true) && s.scale == 2);                    // right half of the value, then left
-		CHECK(at(0.3f, 210 / 960.0f, true) && s.scale == 1);
+		CHECK(at(0.9f, 314 / 960.0f, true) && s.scale == 2);                    // right half of the value, then left
+		CHECK(at(0.3f, 314 / 960.0f, true) && s.scale == 1);
 		CHECK(key(27)); key(40); CHECK(key(13)); shot("menu_controls.ppm");
 		key(13); shot("menu_controls_keys.ppm");                                // change keys, and back twice
 		for (int i = 0; i < 5; i++) key(40);

@@ -14,12 +14,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
 #include <functional>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 namespace {
 
@@ -997,13 +999,24 @@ void zeus2_video::render_loop()
 		if (m_quit)
 			return;
 		lock.unlock();
+		auto start = std::chrono::steady_clock::now();
 		draw_all();
+		double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 		lock.lock();
+		m_draw_ms += ms;
 		m_done = m_job_seq;
 		m_busy = false;
 		m_cv.notify_all();
 	}
 }
+
+double zeus2_video::take_draw_ms()
+{
+	std::lock_guard<std::mutex> lock(m_mx);
+	return std::exchange(m_draw_ms, 0.0);
+}
+
+int zeus2_video::threads() const { return m_pool->size; }
 
 void zeus2_video::wait_idle()
 {

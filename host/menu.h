@@ -25,6 +25,10 @@ struct settings
 	uint16_t dips = 0xffff;     // the board's DIP switches, a 0 is a switch turned on
 	bool volume_raised = false; // the arcade game's own volume was raised once from the factory's 40, and saved (volume_raised, before, could be set without the save)
 	bool volume_tried = false;  // an older version wrote that it was, maybe without the save
+	int blood = 1;              // the arcade game's own Blood Level: 0 none, 1 default, 2 max
+	bool free_play = false;     // and its Free Play; both live in the board's battery RAM
+	bool arcade_wanted = false; // these two still have to go there: it wasn't set up yet
+	int blood_shown() const { return dips & 0x0100 ? blood : 0; }       // the DIP switch wins
 	bool lighting = false;      // 3D models lit as the cabinet does, still being checked (zeus2_video.h)
 
 	// reads and writes `ctl` too. A line it can't read is skipped, with a note in the log.
