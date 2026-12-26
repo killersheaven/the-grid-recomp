@@ -103,6 +103,8 @@ public:
 	bool run_frame();
 	// copy the visible frame (MAME's screen_update) as 0x00RRGGBB
 	void render(bitmap_rgb32 &bmp);
+	// render() that comes back at once (zeus2_video::picture_later); our own chip only
+	uint64_t render_later(bitmap_rgb32 &bmp);
 	// draw with our own Zeus 2 chip (runtime/zeus2_video.h) at scale x 512x400;
 	// the MAME-derived chip then keeps only registers, timing and reads
 	void use_our_video(int scale, int threads, bool flat_native);

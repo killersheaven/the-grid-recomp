@@ -4,6 +4,7 @@
 #include "splash_kit.h"
 #include "title_text_png.h"
 
+#include <mutex>
 #include <algorithm>
 #include <vector>
 
@@ -103,6 +104,8 @@ int brightness(const uint32_t *rows)
 
 bool title_text(const bitmap_rgb32 &in, bitmap_rgb32 &out)
 {
+	static std::mutex mx;        // the game's thread or the one that shows pictures
+	std::lock_guard<std::mutex> lock(mx);
 	int n = in.w / W;
 	if (n < 1 || in.w != W * n || in.h != H * n)
 		return false;

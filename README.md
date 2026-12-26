@@ -1,4 +1,4 @@
-# The Grid | v0.1.1-alpha-R14n candidate (HOLD)
+# The Grid | v0.1.1-alpha-R14o candidate (HOLD)
 
 A Killers' Heaven project: static recompilation of Midway Zeus 2 arcade games, starting with **The Grid** (© 2000 Midway Games Inc.), so they run natively on PC from your own ROM set.
 
@@ -11,7 +11,7 @@ Killers' Heaven is not affiliated with Midway, Warner Bros. or any rights holder
 
 ## Development preview
 
-Port version **v0.1.1-alpha-R14n** supports the original **The Grid arcade v1.2 ROM revision**. Some textures and visual effects remain imperfect; this is an early alpha, with broader compatibility and other improvements planned. Current source includes the front menu, touch layout editor and earned Killers' Heaven title credit; original rights-holder credits are preserved.
+Port version **v0.1.1-alpha-R14o** supports the original **The Grid arcade v1.2 ROM revision**. Some textures and visual effects remain imperfect; this is an early alpha, with broader compatibility and other improvements planned. Current source includes the front menu, touch layout editor and earned Killers' Heaven title credit; original rights-holder credits are preserved.
 
 ### Required files
 
@@ -25,7 +25,7 @@ The builder validates all 13 files by size and CRC. Supply your own v1.2 folder 
 
 ## Known issues
 
-R14k recorded full speed at 2x on a NOVA in one nine-minute test; R14l adds an optional arcade ROM check and new-install volume 150. On the NOVA, R14l's sound and skipped ROM check are good, 2x is clean and 3x slows down on explosions. R14n adds Reset game and has not been played on a device yet; use 1x if busy fights slow down. Sound and lighting remain device/test-specific. The game's own volume leaves the factory at 40 of 100, meant for a cabinet's amplifier, so the first start sets it to 90 once; after that it is yours to change under **Options > DIP Switches > Arcade Test Menu > Volume Adjustment**. Use **Options > Sound** to mute or restore playback without changing **Volume**. Sound defaults to on. The switch remembers your choice across sessions. Some textures and effects also render incorrectly. Please include the device, operating system, build revision and relevant log lines in reports. Leave out game files and saves.
+R14k recorded full speed at 2x on a NOVA in one nine-minute test; R14l adds an optional arcade ROM check and new-install volume 150. On the NOVA, R14l's sound and skipped ROM check are good, 2x is clean and 3x slows down on explosions. R14n adds Reset game; R14o draws beside the game to help 3x and adds **Options > Run at 60 Hz** (off by default: even motion on a 60 Hz screen, but the game, timers and music run 5% fast). Neither has been played on a device yet; use 1x if busy fights slow down. Sound and lighting remain device/test-specific. The game's own volume leaves the factory at 40 of 100, meant for a cabinet's amplifier, so the first start sets it to 90 once; after that it is yours to change under **Options > DIP Switches > Arcade Test Menu > Volume Adjustment**. Use **Options > Sound** to mute or restore playback without changing **Volume**. Sound defaults to on. The switch remembers your choice across sessions. Some textures and effects also render incorrectly. Please include the device, operating system, build revision and relevant log lines in reports. Leave out game files and saves.
 
 ## Building it from your own ROMs
 
@@ -41,7 +41,7 @@ The windowed build requests live sound after fast-forward. Our own Zeus 2 code r
 
 **Linux:** the same build script makes `build-linux/zeus2host_lifted`, with a window, sound and gamepad through SDL2 (needs `libsdl2-dev` and `pkg-config`). Tested with SDL's stand-in video, sound and gamepad; not yet played by hand.
 
-**Android private legacy developer build only** (do not distribute this APK): the old PC-built app contains lifted code from your ROMs. The separate one-click R14n candidate instead verifies and prepares the player-owned ZIP on the device; never distribute the old derived-code APK.
+**Android private legacy developer build only** (do not distribute this APK): the old PC-built app contains lifted code from your ROMs. The separate one-click R14o candidate instead verifies and prepares the player-owned ZIP on the device; never distribute the old derived-code APK.
 
 1. Build: `python -I tools/build_grid.py <roms> --android`, or only the app: `python -I tools/android/build_apk.py <mame_src> <generated_dir> --roms <rom_dir>` makes `build-android/thegrid.apk`. `--roms` (your unzipped v1.2 files, with the PC build made first) gives the app the game's logo as its icon; the pictures stay in `build-android/`. It needs CMake, Ninja, a JDK 17 and the Android SDK with an NDK; SDL2 is in `third_party/`. The app holds code made from your ROMs: keep it to your own devices.
 2. Install and start it once, so Android makes its folder: `adb install -r build-android/thegrid.apk`. It says which files are missing.

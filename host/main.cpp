@@ -32,6 +32,7 @@
 //   --volume <0-200>  live sound volume with --window and --sound (default 100; 0 is silent)
 //   --settings <file> the options menu's settings (default with --window: <out>/settings.ini).
 //                     They go over --controls; options given here go over them
+//   --overlap       with --render-all: draw as the window does, beside the game's next frame
 //   --default-pacing original|smooth  frame pacing until the player picks one (default smooth)
 //   --no-splash       start without the Killers' Heaven screen
 //   --skip-test       start without the arcade board's own system test (the window does unless the options say otherwise)
@@ -189,6 +190,7 @@ int host_main(int argc, char **argv)
 	std::vector<int> ram_at;
 	int rescale_at = -1, rescale_to = 1;
 	int reset_at = -1;
+	bool overlap_test = false;
 	std::string cores = use_fast_cores(render_pool::threads);     // before the board starts its drawing threads
 	board b;
 	for (int i = 2; i < argc; i++)
@@ -245,6 +247,7 @@ int host_main(int argc, char **argv)
 		}
 		else if (a == "--video") our_video = next() != "mame";
 		else if (a == "--scale") { set.scale = std::clamp(std::stoi(next()), 1, 8); scale_given = true; }
+		else if (a == "--overlap") overlap_test = true;
 		else if (a == "--flat-full") flat_full = true;
 		else if (a == "--text") sharp_text = next() != "original";
 		else if (a == "--mame-rules") mame_rules = true;
@@ -435,6 +438,8 @@ int host_main(int argc, char **argv)
 		b.our_video()->set_sharp_text(sharp_text || (window && set.game_text));
 		if (set.scale != b.our_video()->scale())
 		{
+			if (window)
+				frontend::settle();     // no picture may still wait for the old one
 			auto old = b.rescale_video(set.scale, render_pool::threads);
 			frontend::set_video(b.our_video());     // the old one goes after this
 		}
@@ -535,6 +540,10 @@ int host_main(int argc, char **argv)
 
 	auto t0 = std::chrono::steady_clock::now();
 	bitmap_rgb32 bmp;
+	uint64_t drawn = 0;         // the number of a picture that may still be being drawn
+	// Run at 60 Hz: how far the game's clock is moved from its own time, and what a frame takes
+	double shift = 0, emulated = b.now(), frame_s = 1 / 57.135;
+	auto due = [&] { return t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(b.now() + shift)); };
 	int f = 0, late = 0;
 	bool open_test = options.test_wanted;       // from the menu before the game: once it is up
 	auto last = t0;
@@ -559,6 +568,9 @@ int host_main(int argc, char **argv)
 		if (window && ctl.menu_wanted)
 		{
 			auto start = std::chrono::steady_clock::now();
+			frontend::settle();
+			if (drawn)
+				frontend::last_shown(bmp);
 			if (!run_menu(false, bmp, f))
 				break;
 			ctl.frame(b.in);                    // nothing held from before the menu
@@ -609,6 +621,34 @@ int host_main(int argc, char **argv)
 		}
 		slowest = std::max(slowest, std::chrono::duration<double>(std::chrono::steady_clock::now() - work).count());
 		b.capture_frame();
+		{
+			const double own = b.now() - emulated;
+			emulated = b.now();
+			frame_s = 1 / 57.135;
+			double speed = 1;
+			if (window && set.sixty && f >= fast && own > 0.015 && own < 0.020)
+			{
+				frame_s = 1 / 60.0;
+				shift += frame_s - own;
+				double period = 0;
+				std::chrono::steady_clock::time_point at;
+				// in step with a screen of about 60 Hz or a multiple: one frame for each refresh
+				// (or each second one), with the picture put up half way between two
+				if (frontend::refresh(at, period))
+				{
+					const double n = std::round(frame_s / period);
+					if (n >= 1 && std::abs(n * period / frame_s - 1) < 0.03)
+					{
+						shift += n * period - frame_s;
+						frame_s = n * period;
+						double phase = (std::chrono::duration<double>(due() - at).count() + frame_s / 2) / period;
+						shift += std::clamp((0.5 - (phase - std::floor(phase))) * period * 0.05, -0.0003, 0.0003);
+					}
+				}
+				speed = own / frame_s;
+			}
+			audio.set_speed(speed);
+		}
 		if (watched)
 		{
 			fprintf(watched, "%d", f + 1);
@@ -640,7 +680,20 @@ int host_main(int argc, char **argv)
 		if (want_snap || window || render_all)
 		{
 			auto t = std::chrono::steady_clock::now();
-			b.render(bmp);
+			// Frames without in-betweens are drawn beside the game's next one, so a frame
+			// takes as long as the slower of the two, not both together
+			const bool later = b.our_video() && !tweening && (window ? !want_snap : overlap_test);
+			drawn = 0;
+			if (later)
+				drawn = b.render_later(bmp);
+			else
+			{
+				if (window && !tweening)
+					frontend::settle();
+				b.render(bmp);
+			}
+			if (later && want_snap)
+				b.our_video()->wait_drawn(drawn);
 			ms_draw = ms_since(t);
 			if (time_from >= 0 && f >= time_from)
 			{
@@ -677,12 +730,15 @@ int host_main(int argc, char **argv)
 		}
 		if (window)
 		{
-			auto shown_at = t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(b.now()));
-			bool title = title_text(bmp, title_pic);
+			auto shown_at = due();
+			const auto half = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(frame_s / 2));
+			bool title = !drawn && title_text(bmp, title_pic);
 			if (title)
 				ticket = {};        // the in-between picture would have the old text
-			if (tweening)
-				frontend::post(title ? title_pic : bmp, ticket, shown_at, std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(0.5 / 57.135)));
+			if (drawn)
+				frontend::post_later(bmp, drawn, shown_at + half, set.sixty && f >= fast);
+			else if (tweening)
+				frontend::post(title ? title_pic : bmp, ticket, shown_at, half);
 			else
 				frontend::show(title ? title_pic : bmp);
 			auto t_msgs = std::chrono::steady_clock::now();
@@ -705,7 +761,7 @@ int host_main(int argc, char **argv)
 				speed_worst = s;
 				speed_most = ms_work;
 			}
-			speed_late += ms_work > 1000 / 57.135;
+			speed_late += ms_work > 1000 * frame_s;
 			if (f == fast)
 				sound_note("start-up done in " + std::to_string(int(ms_since(speed_from))) + " ms");
 			if (f >= fast && (f - fast) % 570 == 0)         // every 10 s
@@ -722,8 +778,8 @@ int host_main(int argc, char **argv)
 				int n = f - speed_f;
 				if (f > fast)
 				{
-					snprintf(s, sizeof s, "speed: %.1f of 57.1 frames a second, a frame's work %.1f ms (picture %.1f), drawing %.1f ms by %d threads, %d too long, the longest %.1f (%s), scale %d, in-betweens %s, paused %d times",
-						n * 1000 / ms_since(speed_from), speed_sum / n, speed_draw / n,
+					snprintf(s, sizeof s, "speed: %.1f of %.1f frames a second, a frame's work %.1f ms (picture %.1f), drawing %.1f ms by %d threads, %d too long, the longest %.1f (%s), scale %d, in-betweens %s, paused %d times",
+						n * 1000 / ms_since(speed_from), 1 / frame_s, speed_sum / n, speed_draw / n,
 						b.our_video() ? b.our_video()->take_draw_ms() / n : 0.0, b.our_video() ? b.our_video()->threads() : 0, speed_late, speed_most, speed_worst.c_str(), set.scale, tweening ? "on" : "off", tween_paused);
 					sound_note(s);
 				}
@@ -734,7 +790,7 @@ int host_main(int argc, char **argv)
 			}
 			// pace to the board's frame rate; after a stall, carry on from here
 			auto now = std::chrono::steady_clock::now();
-			auto want = t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(b.now()));
+			auto want = due();
 			// up to the first real-time frame (which also starts the sound device,
 			// 150 ms or so): may move the clock back as well as forward
 			if (f <= fast)
@@ -766,6 +822,8 @@ int host_main(int argc, char **argv)
 	}
 	if (watched)
 		fclose(watched);
+	if (drawn && !window)
+		b.our_video()->wait_drawn(drawn);
 	if (window)
 		frontend::close();
 	if (tweening)

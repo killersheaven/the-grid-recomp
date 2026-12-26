@@ -16,6 +16,7 @@ public:
 	bool open(int rate, float volume);      // volume 0 plays silence
 	void set_volume(float v) { m_volume = v; }
 	void close();
+	void set_speed(double v) { m_speed = v; }   // 1.05: the game runs 5% fast, so the sound plays that much faster
 	void push(const std::vector<int16_t> &stereo);
 	double queued() const;                  // seconds waiting to be played
 	int gaps = 0, dropped = 0;              // gaps: restarts after the queue ran dry
@@ -36,6 +37,7 @@ private:
 	int m_rate = 0;
 	float m_volume = 1;
 	double m_pos = 0;
+	double m_speed = 1;
 	double m_slow = 0;          // how much slower than normal it plays
 	std::string m_device;
 	struct

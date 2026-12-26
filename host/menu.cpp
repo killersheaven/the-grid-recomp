@@ -160,6 +160,7 @@ bool settings::load(const std::string &path, controls &ctl)
 		else if (k == "aspect" && (v == "4:3" || v == "stretch" || v == "square"))
 			aspect = v == "4:3" ? frontend::ASPECT_43 : v == "stretch" ? frontend::ASPECT_STRETCH : frontend::ASPECT_SQUARE;
 		else if (k == "pacing" && (v == "original" || v == "smooth")) smooth = v == "smooth";
+		else if (k == "run_at_60" && num) sixty = i != 0;
 		else ok = ctl.set(k, v);
 		if (!ok)
 			fprintf(stderr, "%s line %d not understood, skipped: %s\n", path.c_str(), n, line.c_str());
@@ -185,6 +186,7 @@ bool settings::save(const std::string &path, const controls &ctl) const
 			<< "\nfullscreen = " << int(fullscreen) << "\npacing = " << (smooth ? "smooth" : "original") << "\nvolume = " << volume << "\nsound_enabled = " << int(sound_enabled)
 			<< "\ndips = " << hex4(dips) << "\nvolume_saved = " << int(volume_raised)
 			<< "\nblood = " << blood << "\nfree_play = " << int(free_play) << "\narcade_wanted = " << int(arcade_wanted)
+			<< "\nrun_at_60 = " << int(sixty)
 			<< "\nrom_check = " << int(rom_check)
 			<< "\nlighting = " << int(lighting)
 			<< "\ngame_text = " << (game_text ? "sharp" : "original")
@@ -339,8 +341,10 @@ void menu::go(page p, int at)
 			[&s](int d) { s.aspect = (s.aspect + d + 3) % 3; }, nullptr, "4:3 IS THE CABINET'S MONITOR. SQUARE PIXELS: 512X400 AS DRAWN." });
 		if (m_window)
 			add({ "FULL SCREEN", [&s, on_off] { return on_off(s.fullscreen); }, [&s](int) { s.fullscreen = !s.fullscreen; }, nullptr, "F11 OR ALT + ENTER AT ANY TIME." });
-		add({ "FRAME PACING", [&s] { return std::string(s.smooth ? "SMOOTH (114 A SECOND)" : "ORIGINAL (57 A SECOND)"); },
+		add({ "FRAME PACING", [&s] { return std::string(s.smooth ? "SMOOTH" : "ORIGINAL") + (s.sixty ? s.smooth ? " (120 A SECOND)" : " (60 A SECOND)" : s.smooth ? " (114 A SECOND)" : " (57 A SECOND)"); },
 			[&s](int) { s.smooth = !s.smooth; }, nullptr, "THE GAME'S SPEED IS THE SAME. SMOOTH WANTS A 120 HZ SCREEN." });
+		add({ "RUN AT 60 HZ", [&s, on_off] { return on_off(s.sixty); }, [&s](int) { s.sixty = !s.sixty; }, nullptr,
+			"ON: EVEN MOTION ON A 60 HZ SCREEN, BUT GAME, TIMERS AND MUSIC ARE 5% FAST. OFF: THE CABINET'S 57.1." });
 		add({ "SOUND", [&s, on_off] { return on_off(s.sound_enabled); }, [&s](int) { s.sound_enabled = !s.sound_enabled; }, nullptr,
 			"MUTE OR RESTORE AUDIO WITHOUT CHANGING THE VOLUME." });
 		add({ "VOLUME", [&s] { return number("%.0f", s.volume); }, [&s](int d) { s.volume = std::clamp((s.volume + d * 5) / 5 * 5, 0, settings::VOLUME_MAX); }, nullptr,

@@ -1001,6 +1001,16 @@ void zeus2_video::render_loop()
 		lock.unlock();
 		auto start = std::chrono::steady_clock::now();
 		draw_all();
+		if (m_copy.out)
+		{
+			std::atomic<size_t> next{ 0 };
+			const size_t h = height(), part = std::max<size_t>(h / 32, 1);
+			auto work = [&](int) {
+				for (size_t y; (y = next.fetch_add(part, std::memory_order_relaxed)) < h;)
+					copy_shown(m_copy, y, std::min(y + part, h));
+			};
+			m_pool->run(work);
+		}
 		double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 		lock.lock();
 		m_draw_ms += ms;
@@ -1024,11 +1034,12 @@ void zeus2_video::wait_idle()
 	m_cv.wait(lock, [this] { return !m_busy; });
 }
 
-void zeus2_video::submit()
+void zeus2_video::submit(const copy_out *copy)
 {
 	wait_idle();
-	if (m_build.ops.empty())
+	if (m_build.ops.empty() && !copy)
 		return;
+	m_copy = copy ? *copy : copy_out{};
 	std::swap(m_build, m_job);
 	m_build.ops.clear();
 	m_build.mats.clear();
@@ -1475,17 +1486,38 @@ void zeus2_video::picture(uint32_t *out)
 	auto overlaps = [&](int a, int b) { return a < b && a < int(row) + 400 && int(row) < b; };
 	if (overlaps(lo, hi) || overlaps(lo - int(FRAME_ROWS), hi - int(FRAME_ROWS)) || hi > int(FRAME_ROWS))
 		wait_idle();
-	size_t w = width(), h = height();
-	if (!(s.reg[0x10] & 0x20))
+	copy_shown({ out, s.reg[0x38] >> 7, (s.reg[0x10] & 0x20) != 0 }, 0, height());
+}
+
+uint64_t zeus2_video::picture_later(uint32_t *out)
+{
+	m_text.next_frame();
+	m_last_shown_row = (s.reg[0x38] >> 7) / FRAME_W;
+	copy_out c = { out, s.reg[0x38] >> 7, (s.reg[0x10] & 0x20) != 0 };
+	submit(&c);
+	return m_submitted;
+}
+
+void zeus2_video::wait_drawn(uint64_t seq)
+{
+	std::unique_lock<std::mutex> lock(m_mx);
+	m_cv.wait(lock, [&] { return m_done >= seq; });
+}
+
+void zeus2_video::copy_shown(const copy_out &c, size_t y0, size_t y1) const
+{
+	const size_t w = width();
+	uint32_t *out = c.out;
+	if (!c.on)
 	{
-		std::fill_n(out, w * h, 0);
+		std::fill_n(out + y0 * w, (y1 - y0) * w, 0);
 		return;
 	}
 	// 38: row in the high half, column (unused by The Grid) in the low half
-	uint32_t from = s.reg[0x38] >> 7;
+	const uint32_t from = c.from;
 	size_t mem = w * FRAME_ROWS * m_n;
 	size_t at = size_t(from / FRAME_W) * m_n * w + from % FRAME_W * m_n;
-	for (size_t y = 0; y < h; y++)
+	for (size_t y = y0; y < y1; y++)
 	{
 		size_t from_px = (at + y * w) % mem;
 		if (from_px + w <= mem)

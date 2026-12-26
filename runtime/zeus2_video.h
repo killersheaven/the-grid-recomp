@@ -60,6 +60,11 @@ public:
 	int width() const { return FRAME_W * m_n; }
 	int height() const { return 400 * m_n; }
 	void picture(uint32_t *out);
+	// The same picture without waiting for it: the drawing goes on beside the game's next
+	// frame, and out is filled in when it is done. wait_drawn() with the number returned
+	// says when; until then out has to stay where it is.
+	uint64_t picture_later(uint32_t *out);
+	void wait_drawn(uint64_t seq);
 
 	// time spent drawing since the last call, in ms, alongside the game or not
 	double take_draw_ms();
@@ -202,13 +207,16 @@ private:
 		int row_lo = INT_MAX, row_hi = INT_MIN;     // native frame rows touched
 	};
 	batch m_build, m_job;
+	struct copy_out { uint32_t *out = nullptr; uint32_t from = 0; bool on = false; };
+	copy_out m_copy;                            // for the render thread, after m_job (picture_later)
 	std::thread m_thread;
 	std::mutex m_mx;
 	std::condition_variable m_cv;
 	bool m_busy = false, m_quit = false;
 	double m_draw_ms = 0;                       // under m_mx
 	void render_loop();
-	void submit();          // hand the built batch to the render thread
+	void submit(const copy_out *copy = nullptr);    // hand the built batch to the render thread
+	void copy_shown(const copy_out &c, size_t y0, size_t y1) const;     // rows of the visible picture
 	void wait_idle();
 	void rows_used(int lo, int hi);
 	bool m_pal_new = true;

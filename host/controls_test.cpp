@@ -155,7 +155,8 @@ int main(int argc, char **argv)
 		tap(PAD_DOWN); tap(PAD_RIGHT); CHECK(s.lighting); tap(PAD_RIGHT); CHECK(!s.lighting);
 		tap(PAD_DOWN); tap(PAD_RIGHT); CHECK(s.aspect == frontend::ASPECT_STRETCH);
 		key(40); key(39); CHECK(s.fullscreen);          // the arrow keys do the same
-		key(40); key(37); CHECK(!s.smooth);
+		key(40); key(37); CHECK(!s.smooth); shot("menu_pacing.ppm");
+		key(40); CHECK(!s.sixty); key(39); CHECK(s.sixty); shot("menu_sixty.ppm");
 		key(40); CHECK(s.sound_enabled && s.live_volume() == 1.0f);
 		key(37); CHECK(!s.sound_enabled && s.live_volume() == 0.0f);
 		key(40); key(37); CHECK(s.volume == 95 && s.live_volume() == 0.0f);
@@ -244,7 +245,7 @@ int main(int argc, char **argv)
 			CHECK(s.save(path, c) && s2.load(path, c2) && s2.lighting == s.lighting);
 		}
 		CHECK(c2.fingers.mode == c.fingers.mode && c2.fingers.speed == c.fingers.speed);
-		CHECK(s2.scale == 4 && s2.aspect == s.aspect && s2.fullscreen && !s2.smooth && s2.volume == volume);
+		CHECK(s2.scale == 4 && s2.aspect == s.aspect && s2.fullscreen && !s2.smooth && s2.sixty && s2.volume == volume);
 		c2.set("key.p", "none");
 		CHECK(!c2.arcade_stick && c2.bound(controls::DOWN, false).empty() && c2.bound(controls::TRIGGER, true) == "lt");
 		c.set("key.p", "none");
@@ -253,7 +254,7 @@ int main(int argc, char **argv)
 		c.pad = {};
 		m.open();
 		key(38); key(38); key(13);                      // up from the top: quit, then reset everything
-		CHECK(s.dips == 0xffff && s.scale == 1 && s.sound_enabled && s.volume == settings::VOLUME_START && c.save() == controls().save());
+		CHECK(!s.sixty && s.dips == 0xffff && s.scale == 1 && s.sound_enabled && s.volume == settings::VOLUME_START && c.save() == controls().save());
 		key(40); CHECK(!key(13) && m.quit);
 		// Reset game asks first, No is the chosen row, and the options stay
 		s.scale = 3;

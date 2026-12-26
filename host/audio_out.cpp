@@ -174,7 +174,7 @@ void audio_out::push(const std::vector<int16_t> &in)
 	if (!m_stat.from)
 		m_stat.from = std::chrono::steady_clock::now().time_since_epoch().count();
 	m_stat.blocks++;
-	m_stat.in += double(in.size() / 2);
+	m_stat.in += double(in.size() / 2) / m_speed;
 	m_stat.least = std::min(m_stat.least, q);
 	m_stat.most = std::max(m_stat.most, q);
 	m_stat.delay += q;
@@ -209,7 +209,7 @@ void audio_out::push(const std::vector<int16_t> &in)
 	m_slow = std::clamp(m_slow + low * 0.01, 0.0, 0.3);
 	const double slow = std::clamp(m_slow + std::max(0.0, low) * 0.15, 0.0, 0.35);
 	m_stat.slow += slow;
-	double step = (1.0 + std::clamp((queued() - TARGET) * 0.1, -0.005, 0.005)) * (1.0 - slow);
+	double step = (1.0 + std::clamp((queued() - TARGET) * 0.1, -0.005, 0.005)) * (1.0 - slow) * m_speed;
 	size_t made = 0;
 	std::vector<int16_t> out;
 	size_t n = in.size() / 2;

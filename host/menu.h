@@ -17,6 +17,7 @@ struct settings
 	int aspect = 0;             // frontend::aspect
 	bool fullscreen = false;
 	bool smooth = true;         // a picture between each two of the game's (PLAN.md 3b)
+	bool sixty = false;         // 60 frames a second, in step with the screen, instead of the cabinet's 57.135
 	static constexpr int VOLUME_MAX = 200;      // over 100 is louder than the cabinet's own sound
 #ifdef __ANDROID__
 	static constexpr int VOLUME_START = 150;    // 100 is hard to hear on a handheld's speakers; at 150 a whole match stayed below the soft limit

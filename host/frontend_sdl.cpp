@@ -13,6 +13,7 @@
 #include "presenter.h"
 
 #include <condition_variable>
+#include <cmath>
 #include <cstring>
 #include <thread>
 
@@ -30,6 +31,10 @@ void frontend::sleep_until(clock::time_point when)
 #ifdef HOST_SDL
 
 #include <SDL.h>
+#ifdef __ANDROID__
+#include <android/choreographer.h>
+#include <android/looper.h>
+#endif
 
 #include <algorithm>
 #include <string>
@@ -634,6 +639,75 @@ void frontend::post(bitmap_rgb32 &pic, zeus2_video::tween_ticket ticket, clock::
 	g_pres.post(pic, ticket, when, half);
 }
 
+void frontend::post_later(bitmap_rgb32 &pic, uint64_t drawn, clock::time_point when, bool timed) { g_pres.post_later(pic, drawn, when, timed); }
+void frontend::settle() { g_pres.settle(); }
+
+void frontend::last_shown(bitmap_rgb32 &pic)
+{
+	std::lock_guard<std::mutex> lock(g_box.mx);
+	pic = g_box.pic;
+}
+
+#ifdef __ANDROID__
+
+namespace {
+
+// The system calls this at every refresh of the screen, on a thread of its own.
+struct
+{
+	std::mutex mx;
+	int64_t at = 0;             // ns, on the steady clock
+	double period = 0;          // seconds, averaged
+	bool started = false;
+} g_beat;
+
+void beat(long ns, void *)
+{
+	{
+		std::lock_guard<std::mutex> lock(g_beat.mx);
+		const double gap = double(int64_t(ns) - g_beat.at) * 1e-9;
+		if (g_beat.at && gap > 0.002 && gap < 0.05)
+		{
+			// a call can be missed: then the gap is a whole number of refreshes
+			const double n = g_beat.period > 0 ? std::max(1.0, std::round(gap / g_beat.period)) : 1.0, one = gap / n;
+			if (g_beat.period <= 0 || std::abs(one / g_beat.period - 1) > 0.1)
+				g_beat.period = one;    // the first one, or the screen changed its rate
+			else
+				g_beat.period += (one - g_beat.period) * 0.02;
+		}
+		g_beat.at = int64_t(ns);
+	}
+	AChoreographer_postFrameCallback(AChoreographer_getInstance(), beat, nullptr);
+}
+
+}
+
+bool frontend::refresh(clock::time_point &at, double &period)
+{
+	std::lock_guard<std::mutex> lock(g_beat.mx);
+	if (!g_beat.started)
+	{
+		g_beat.started = true;
+		std::thread([] {
+			ALooper_prepare(0);
+			AChoreographer *c = AChoreographer_getInstance();
+			if (!c)
+				return;
+			AChoreographer_postFrameCallback(c, beat, nullptr);
+			for (;;)
+				ALooper_pollOnce(-1, nullptr, nullptr, nullptr);
+		}).detach();
+	}
+	at = clock::time_point(std::chrono::duration_cast<clock::duration>(std::chrono::nanoseconds(g_beat.at)));
+	period = g_beat.period;
+	// none for a while: the app was away
+	return period > 0 && clock::now() - at < std::chrono::milliseconds(200);
+}
+
+#else
+bool frontend::refresh(clock::time_point &, double &) { return false; }
+#endif
+
 void frontend::read_pad(pad_state &p)
 {
 	std::lock_guard<std::mutex> lock(g_box.mx);
@@ -845,6 +919,10 @@ void frontend::set_video(zeus2_video *) { }
 void frontend::set_view(aspect, bool) { }
 void frontend::show(const bitmap_rgb32 &) { }
 void frontend::post(bitmap_rgb32 &, zeus2_video::tween_ticket, clock::time_point, clock::duration) { }
+void frontend::post_later(bitmap_rgb32 &, uint64_t, clock::time_point, bool) { }
+void frontend::settle() { }
+void frontend::last_shown(bitmap_rgb32 &) { }
+bool frontend::refresh(clock::time_point &, double &) { return false; }
 bool frontend::pump() { return false; }
 void frontend::set_saver(std::function<void()>) { }
 void frontend::clear_counts() { }

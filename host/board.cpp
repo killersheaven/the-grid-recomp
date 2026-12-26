@@ -741,6 +741,13 @@ std::unique_ptr<zeus2_video> board::rescale_video(int scale, int threads)
 	return fresh;
 }
 
+uint64_t board::render_later(bitmap_rgb32 &bmp)
+{
+	if (bmp.w != m_ours->width() || bmp.h != m_ours->height())
+		bmp.resize(m_ours->width(), m_ours->height());
+	return m_ours->picture_later(bmp.data.data());
+}
+
 void board::render(bitmap_rgb32 &bmp)
 {
 	if (m_ours)
