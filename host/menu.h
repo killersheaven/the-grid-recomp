@@ -18,7 +18,12 @@ struct settings
 	bool fullscreen = false;
 	bool smooth = true;         // a picture between each two of the game's (PLAN.md 3b)
 	static constexpr int VOLUME_MAX = 200;      // over 100 is louder than the cabinet's own sound
-	int volume = 100;
+#ifdef __ANDROID__
+	static constexpr int VOLUME_START = 150;    // 100 is hard to hear on a handheld's speakers; at 150 a whole match stayed below the soft limit
+#else
+	static constexpr int VOLUME_START = 100;
+#endif
+	int volume = VOLUME_START;
 	bool sound_enabled = true;
 	float live_volume() const { return sound_enabled ? volume / 100.0f : 0.0f; }
 	bool game_text = true;      // the game's letters drawn again, sharp (runtime/grid_text.h)

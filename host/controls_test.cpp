@@ -245,7 +245,7 @@ int main(int argc, char **argv)
 		c.pad = {};
 		m.open();
 		key(38); key(38); key(13);                      // up from the top: quit, then reset everything
-		CHECK(s.dips == 0xffff && s.scale == 1 && s.sound_enabled && s.volume == 100 && c.save() == controls().save());
+		CHECK(s.dips == 0xffff && s.scale == 1 && s.sound_enabled && s.volume == settings::VOLUME_START && c.save() == controls().save());
 		key(40); CHECK(!key(13) && m.quit);
 		// the front menu, with keys, a gamepad and a pointer
 		m.open(true);
